@@ -40,6 +40,25 @@ jobs:
           clang++ --version
           cmake --version
           ninja --version
+          echo "TOOLCHAIN=$ImageVersion-$(clang++ -dumpversion)-$(cmake --version | head -1 | cut -d' ' -f3)" >> "$GITHUB_ENV"
+
+      - name: Restore the build folder
+        uses: actions/cache@v4
+        with:
+          path: build/${{ matrix.preset }}
+          key: build-${{ matrix.preset }}-${{ env.TOOLCHAIN }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json') }}-${{ github.sha }}
+          restore-keys: build-${{ matrix.preset }}-${{ env.TOOLCHAIN }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json') }}-
+
+      # Checkout gives every file a new timestamp, so Ninja would rebuild them all.
+      # Files whose content matches the cached build get an old timestamp instead.
+      - name: Mark unchanged files as old
+        run: |
+          mkdir -p build/${{ matrix.preset }}
+          cd build/${{ matrix.preset }}
+          git ls-files -s --full-name ../.. | sort > sources.new
+          touch sources.txt
+          comm -12 sources.txt sources.new | cut -f2 | (cd ../.. && xargs -r -d '\n' touch -d 2000-01-01)
+          mv sources.new sources.txt
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}

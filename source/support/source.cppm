@@ -74,13 +74,6 @@ export namespace taihu::support
         std::uint32_t offset {};
     };
 
-    struct CommandLine
-    {
-        FileId                     file {};
-        std::vector< std::string > args;
-        std::vector< SourceRange > ranges;
-    };
-
     class SourceManager
     {
     public:
@@ -101,8 +94,6 @@ export namespace taihu::support
         [[nodiscard]] LineColumn line_column( SourceLocation location ) const;
 
         [[nodiscard]] std::string_view line_text( FileId file, std::uint32_t line ) const;
-
-        [[nodiscard]] CommandLine add_cmd_line( std::span< const char* const > argv );
 
         [[nodiscard]] SourceLocation add_expansion( SourceLocation spelling, SourceRange expansion, std::uint32_t length );
 
@@ -265,42 +256,6 @@ export namespace taihu::support
             if ( entry.text[ i ] == '\n' ) entry.line_starts.push_back( i + 1 );
 
         return entry.line_starts;
-    }
-
-    CommandLine SourceManager::add_cmd_line( const std::span< const char* const > argv )
-    {
-        CommandLine                                              result;
-        std::string                                              text;
-        std::vector< std::pair< std::uint32_t, std::uint32_t > > offsets;
-
-        for ( const auto [ i, raw ] : std::views::enumerate( argv ) )
-        {
-            if ( i > 0 ) text += ' ';
-
-            const auto             program = i == 0 ? std::filesystem::path { raw }.stem().string() : std::string {};
-            const std::string_view arg     = i == 0 ? std::string_view { program } : std::string_view { raw };
-            const auto             begin   = static_cast< std::uint32_t >( text.size() );
-
-            if ( arg.contains( ' ' ) )
-            {
-                text += '"';
-                text += arg;
-                text += '"';
-            }
-            else
-                text += arg;
-
-            offsets.emplace_back( begin, static_cast< std::uint32_t >( text.size() ) );
-            result.args.emplace_back( arg );
-        }
-
-        result.file = add_file( "<cli>", std::move( text ) );
-        result.ranges.reserve( offsets.size() );
-
-        for ( const auto [ begin, end ] : offsets )
-            result.ranges.push_back( { location( result.file, begin ), location( result.file, end ) } );
-
-        return result;
     }
 
     const SourceManager::Entry& SourceManager::entry_at( const SourceLocation location ) const

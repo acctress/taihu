@@ -20,6 +20,7 @@ export namespace taihu::pp
 
         [[nodiscard]] lex::Token       next();
         [[nodiscard]] std::string_view spelling( const lex::Token& token ) const;
+        [[nodiscard]] std::string      cleaned( const lex::Token& token ) const;
 
     private:
         struct Ctx
@@ -145,7 +146,6 @@ export namespace taihu::pp
 
         void                                                 check_body( const Macro& macro ) const;
         [[nodiscard]] bool                                   same_body( const Macro& a, const Macro& b ) const;
-        [[nodiscard]] std::string                            cleaned( const lex::Token& token ) const;
         std::optional< Args >                                collect_args( const lex::Token& name, const Macro& macro, lex::Token& close );
         [[nodiscard]] std::optional< std::filesystem::path > find_include( std::string_view name, bool angled, support::FileId from ) const;
         [[nodiscard]] std::vector< std::filesystem::path >   search_dirs( bool angled, support::FileId from ) const;
@@ -157,6 +157,9 @@ export namespace taihu::pp
         m_diags { diags },
         m_interner { interner },
         m_options { options },
+        m_defined { interner.intern( "defined" ) },
+        m_file_macro { interner.intern( "__FILE__" ) },
+        m_line_macro { interner.intern( "__LINE__" ) },
         m_va_args { interner.intern( "__VA_ARGS__" ) },
         m_va_opt { interner.intern( "__VA_OPT__" ) }
     {
@@ -1062,7 +1065,7 @@ export namespace taihu::pp
                                                                        const support::FileId from ) const
     {
         std::filesystem::path relative { name };
-        std::error_code             error;
+        std::error_code       error;
 
         if ( relative.is_absolute() )
         {

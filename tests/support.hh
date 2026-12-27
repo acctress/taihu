@@ -85,43 +85,4 @@ namespace taihu::test
             return printer.finish();
         }
     };
-
-    struct Parsed
-    {
-        bool                       dump_tokens {};
-        std::string                output;
-        int                        jobs {};
-        std::vector< std::string > includes;
-        std::vector< std::string > inputs;
-
-        support::SourceManager    sources;
-        support::DiagnosticEngine diags { sources };
-        support::Parser           parser { "taihu", "a C23 compiler built on xiao" };
-        support::ParseResult      result {};
-
-        explicit Parsed( const std::initializer_list< const char* > args )
-        {
-            parser.version( "0.0.0" )
-                .flag( "--dump-tokens", dump_tokens, "print tokens" )
-                .value( "-o", output, "file", "output file" )
-                .value( "-j", jobs, "n", "job count" )
-                .values( "-I", includes, "dir", "include directory" )
-                .positionals( inputs, "files", "C source files" );
-
-            std::vector< const char* > argv { "taihu" };
-            argv.append_range( args );
-            result = parser.parse( argv, sources, diags );
-        }
-
-        Parsed( const Parsed& )             = delete;
-        Parsed& operator= ( const Parsed& ) = delete;
-        Parsed( Parsed&& )                  = delete;
-        Parsed& operator= ( Parsed&& )      = delete;
-
-        [[nodiscard]] std::size_t reported( const support::DiagnosticId id ) const
-        { return static_cast< std::size_t >( std::ranges::count( diags.all(), id, &support::Diagnostic::id ) ); }
-
-        [[nodiscard]] const support::Diagnostic& first( const support::DiagnosticId id ) const
-        { return *std::ranges::find( diags.all(), id, &support::Diagnostic::id ); }
-    };
 } // namespace taihu::test

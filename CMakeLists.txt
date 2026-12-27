@@ -18,14 +18,15 @@ endif ()
 
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
-set(TAIHU_XIAO_TAG "v0.1.0" CACHE STRING "xiao tag")
+set(TAIHU_XIAO_TAG "v0.5.0" CACHE STRING "xiao tag")
 set(TAIHU_XIAO_DIR "" CACHE PATH "use this xiao checkout instead of fetching")
+
+include(FetchContent)
 
 if (TAIHU_XIAO_DIR)
     add_subdirectory("${TAIHU_XIAO_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/xiao")
     message(STATUS "taihu: using xiao from ${TAIHU_XIAO_DIR}")
 else ()
-    include(FetchContent)
     FetchContent_Declare(xiao
             GIT_REPOSITORY https://github.com/acctress/xiao.git
             GIT_TAG ${TAIHU_XIAO_TAG}
@@ -35,6 +36,12 @@ else ()
     message(STATUS "taihu: using xiao ${TAIHU_XIAO_TAG} from GitHub")
 endif ()
 
+FetchContent_Declare(clapp
+        GIT_REPOSITORY https://github.com/acctress/clapp.git
+        GIT_TAG cb12966aa45bd738edd40acef08892d3b28169bb
+)
+FetchContent_MakeAvailable(clapp)
+
 file(GLOB_RECURSE TAIHU_MODULES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/source/*.cppm")
 
 add_library(taihu_core STATIC)
@@ -43,7 +50,7 @@ target_sources(taihu_core PUBLIC
 target_link_libraries(taihu_core PUBLIC xiao::xiao)
 
 add_executable(taihu source/entry.cpp)
-target_link_libraries(taihu PRIVATE taihu_core)
+target_link_libraries(taihu PRIVATE taihu_core clapp::clapp)
 
 target_compile_definitions(taihu PRIVATE TAIHU_VERSION="${PROJECT_VERSION}")
 
@@ -55,7 +62,6 @@ set_target_properties(taihu PROPERTIES
 
 option(TAIHU_TESTS "build tests" ${PROJECT_IS_TOP_LEVEL})
 if (TAIHU_TESTS)
-    include(FetchContent)
     FetchContent_Declare(catch2
             URL https://github.com/catchorg/Catch2/archive/refs/tags/v3.7.1.tar.gz
             URL_HASH SHA256=c991b247a1a0d7bb9c39aa35faf0fe9e19764213f28ffba3109388e62ee0269c)
@@ -73,4 +79,18 @@ if (TAIHU_TESTS)
             COMMAND taihu -E -DLEVEL=3 -DNAME=name "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/macros.c")
     set_tests_properties(driver.preprocess PROPERTIES PASS_REGULAR_EXPRESSION
             "# 7 \"[^\"]*macros.c\"\r?\nint area = 640 \\* 480.\r?\nint level = 3.\r?\nint self = 0.\r?\n\r?\n\r?\nint width = WIDTH.\r?\nconst char\\* name = name.")
+
+    function(taihu_cli_test name expected)
+        add_test(NAME cli.${name} COMMAND taihu ${ARGN})
+        set_tests_properties(cli.${name} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
+    endfunction()
+
+    set(TAIHU_MACROS_C "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/macros.c")
+    taihu_cli_test(version "^taihu ${PROJECT_VERSION} \\(xiao [0-9.]+\\)" --version)
+    taihu_cli_test(help "Usage: taihu \\[options\\] <files>\\.\\.\\." --help)
+    taihu_cli_test(no_input "error: missing <files>" -E)
+    taihu_cli_test(typo "did you mean '--dt'" --dtt "${TAIHU_MACROS_C}")
+    taihu_cli_test(missing_value "'-D <name\\[=value\\]>' needs a value" "${TAIHU_MACROS_C}" -D)
+    taihu_cli_test(define_forms "int level = 5.*name = 6" -EP -D LEVEL=5 -D=NAME=6 "${TAIHU_MACROS_C}")
+    taihu_cli_test(double_dash "cannot open `-missing.c`" -E -- -missing.c)
 endif ()
