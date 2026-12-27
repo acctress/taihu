@@ -18,15 +18,6 @@ export namespace taihu::support
         const auto      index = static_cast< std::size_t >( std::to_underlying( value ) );
         return index < std::size( names ) ? std::string_view { names[ index ] } : std::string_view { "?" };
     }
-
-    template < NamedEnum E >
-    [[nodiscard]] constexpr std::optional< E > enum_from_name( const std::string_view name ) noexcept
-    {
-        constexpr auto& names = EnumNames< E >::names;
-        for ( std::size_t i {}; i < std::size( names ); ++i )
-            if ( names[ i ] == name ) return static_cast< E >( i );
-        return std::nullopt;
-    }
 } // namespace taihu::support
 
 export template < taihu::support::NamedEnum E >

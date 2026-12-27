@@ -1,4 +1,5 @@
-#include <xiao/version.hh>
+#include <clapp/clapp.hpp>
+#include <xiao/version.hpp>
 
 import std;
 import taihu.support;
@@ -76,28 +77,25 @@ std::int32_t main( const int argc, const char* const * argv )
 {
     use_utf8_console();
 
-    Options options;
-    Parser  parser { "taihu", "a C23 compiler built on xiao" };
-    parser.version( TAIHU_VERSION )
-        .flag( "--dt", options.dump_tokens, "print each file's tokens after preprocessing and stop" )
-        .flag( "-E", options.preprocess_only, "print each file after preprocessing and stop" )
-        .flag( "-P", options.no_line_markers, "leave line markers out of the -E output" )
-        .values( "-D", options.defines, "name[=value]", "define a macro" )
-        .values("-I", options.include_dirs, "dir", "search this folder for header files")
-        .positionals( options.inputs, "files", "C source files" );
+    const auto command
+        = clapp::Command< Options > { "taihu", "a C23 compiler built on xiao" }
+              .version( std::format( "taihu {} (xiao {})", TAIHU_VERSION, xiao::version ) )
+              .theme( { .heading = clapp::orange | clapp::bold, .name = clapp::grey, .value = clapp::peach } )
+              .arg( &Options::dump_tokens, "--dt", "print each file's tokens after preprocessing and stop" )
+              .arg( &Options::preprocess_only, "-E", "print each file after preprocessing and stop" )
+              .arg( &Options::no_line_markers, "-P", "leave line markers out of the -E output" )
+              .arg( &Options::defines, "-D <name[=value]>", "define a macro" )
+              .arg( &Options::include_dirs, "-I <dir>", "search this folder for header files" )
+              .arg( &Options::inputs, "<files>", "C source files", clapp::required );
+
+    const auto parsed = command.parse( argc, argv );
+    if ( !parsed ) return parsed.error().show();
+    const Options& options = *parsed;
 
     SourceManager            sources;
     DiagnosticEngine         diags { sources };
     Interner                 interner;
     const DiagnosticRenderer renderer { sources, theme_classic, color_enabled( stderr ) };
-
-    switch ( parser.parse( { argv, static_cast< std::size_t >( argc ) }, sources, diags ) )
-    {
-        case ParseResult::help: std::print( "{}", parser.help() ); return 0;
-        case ParseResult::version: std::println( "taihu {} (xiao {})", parser.version_text(), xiao::version ); return 0;
-        case ParseResult::error: std::print( stderr, "{}", renderer.render_all( diags ) ); return 2;
-        case ParseResult::run: break;
-    }
 
     std::optional< FileId > defines;
     if ( !options.defines.empty() ) defines = sources.add_file( "<cli>", predefines( options.defines ) );
