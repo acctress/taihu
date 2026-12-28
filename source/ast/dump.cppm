@@ -40,21 +40,49 @@ namespace taihu::ast
 
         void stmt( const Stmt* stmt, const std::string& indent, const bool last )
         {
-            m_out += indent + ( last ? "`-" : "|-" );
+            m_out            += indent + ( last ? "`-" : "|-" );
+            const auto below  = indent + ( last ? "  " : "| " );
 
             if ( const auto* literal = dyn_cast< IntegerLiteral >( stmt ) )
+                typed( "IntegerLiteral", literal, std::format( " {}", literal->get_value() ) );
+            else if ( const auto* unary = dyn_cast< UnaryOperator >( stmt ) )
             {
-                head( "IntegerLiteral", stmt );
-                m_out += ' ';
-                m_painter.paint_into( m_out, std::format( "'{}'", literal->get_type().as_string() ), type_style );
-                std::format_to( std::back_inserter( m_out ), " {}\n", literal->get_value() );
+                typed( "UnaryOperator", unary, std::format( " '{}'", unary->get_op() ) );
+                this->stmt( unary->get_operand(), below, true );
+            }
+            else if ( const auto* binary = dyn_cast< BinaryOperator >( stmt ) )
+            {
+                typed( "BinaryOperator", binary, std::format( " '{}'", binary->get_op() ) );
+                this->stmt( binary->get_lhs(), below, false );
+                this->stmt( binary->get_rhs(), below, true );
+            }
+            else if ( const auto* conditional = dyn_cast< ConditionalOperator >( stmt ) )
+            {
+                typed( "ConditionalOperator", conditional );
+                this->stmt( conditional->get_condition(), below, false );
+                this->stmt( conditional->get_yes(), below, false );
+                this->stmt( conditional->get_no(), below, true );
+            }
+            else if ( const auto* implicit = dyn_cast< ImplicitCastExpr >( stmt ) )
+            {
+                typed( "ImplicitCastExpr", implicit );
+                this->stmt( implicit->get_operand(), below, true );
             }
             else if ( const auto* ret = dyn_cast< ReturnStmt >( stmt ) )
             {
                 head( "ReturnStmt", stmt );
                 m_out += '\n';
-                this->stmt( ret->get_value(), indent + ( last ? "  " : "| " ), true );
+                this->stmt( ret->get_value(), below, true );
             }
+        }
+
+        void typed( const std::string_view kind, const Expr* expr, const std::string_view detail = {} )
+        {
+            head( kind, expr );
+            m_out += ' ';
+            m_painter.paint_into( m_out, std::format( "'{}'", expr->get_type().as_string() ), type_style );
+            m_out += detail;
+            m_out += '\n';
         }
 
         void head( const std::string_view kind, const Stmt* stmt )

@@ -11,14 +11,21 @@ import taihu.codegen;
 import taihu.driver;
 
 using namespace taihu::support;
+using taihu::codegen::OptLevel;
 using taihu::driver::run;
 using taihu::driver::Step;
 using taihu::lex::Standard;
 
 template <>
 inline constexpr std::array clapp::choices< Standard > {
-    clapp::Choice< Standard > {"c11", Standard::c11},
-    clapp::Choice< Standard > {"c23", Standard::c23},
+    Choice {"c11", Standard::c11},
+    Choice {"c23", Standard::c23},
+};
+
+template <>
+inline constexpr std::array clapp::choices< OptLevel > {
+    Choice {"0", OptLevel::O0},
+    Choice {"1", OptLevel::O1},
 };
 
 namespace
@@ -32,6 +39,7 @@ namespace
         bool                       preprocess_only {};
         bool                       no_line_markers {};
         Standard                   standard { Standard::c23 };
+        OptLevel                   opt_level { OptLevel::O0 };
         bool                       compile_only {};
         std::string                output;
         std::vector< std::string > defines;
@@ -77,7 +85,7 @@ namespace
     void compile( const SourceManager& sources, DiagnosticEngine& diags, Interner& interner, taihu::pp::Preprocessor& preprocessor,
                   const std::filesystem::path& object, const Options& options, std::vector< Step >& steps )
     {
-        taihu::ast::ASTCtx                       ctx { sources };
+        taihu::ast::ASTCtx                      ctx { sources };
         std::vector< taihu::ast::FunctionDecl > functions;
 
         const bool parsed = run( steps, "parse",
@@ -91,13 +99,13 @@ namespace
         if ( !parsed ) return;
 
         if ( options.dump_ast ) std::print( "{}", taihu::ast::dump( functions, sources, Painter { color_enabled( stdout ) } ) );
-        if ( options.dump_ir ) std::print( "{}", taihu::codegen::dump_ir( functions ) );
+        if ( options.dump_ir ) std::print( "{}", taihu::codegen::dump_ir( ctx, functions, options.opt_level ) );
         if ( options.dump_ast || options.dump_ir ) return;
 
         run( steps, "codegen",
              [ & ]( Step& )
              {
-                 const auto written = taihu::codegen::write_object( functions, object );
+                 const auto written = taihu::codegen::write_object( ctx, functions, object, options.opt_level );
                  if ( !written ) diags.report( DiagnosticId::codegen_failed, written.error() );
                  return written.has_value();
              } );
@@ -139,6 +147,7 @@ std::int32_t main( const int argc, const char* const * argv )
                              .arg( &Options::preprocess_only, "-E", "print each file after preprocessing and stop" )
                              .arg( &Options::no_line_markers, "-P", "leave line markers out of the -E output" )
                              .arg( &Options::standard, "--std <standard>", "the C standard to follow, also written -std=<standard>" )
+                             .arg( &Options::opt_level, "-O <level>", "how much to optimise, written -O0 or -O1" )
                              .arg( &Options::compile_only, "-c", "write an object file for each file and don't link" )
                              .arg( &Options::output, "-o <file>", "where to write the result" )
                              .arg( &Options::defines, "-D <name[=value]>", "define a macro" )
@@ -228,7 +237,6 @@ std::int32_t main( const int argc, const char* const * argv )
     }
 
     if ( !diags.all().empty() ) std::print( stderr, "{}", renderer.render_all( diags ) );
-    if ( options.verbose )
-        std::print( stderr, "{}", taihu::driver::Summary { Painter { color_enabled( stderr ) } }.render( steps ) );
+    if ( options.verbose ) std::print( stderr, "{}", taihu::driver::Summary { Painter { color_enabled( stderr ) } }.render( steps ) );
     return diags.error_count() > 0 ? 1 : 0;
 }

@@ -112,7 +112,7 @@ namespace taihu::test
         int         exit_code {};
         std::string output;
 
-        explicit Program( const std::string_view text )
+        explicit Program( const std::string_view text, const std::string_view options = {} )
         {
             const driver::TempDir temp;
             const auto            source = temp.path() / "test.c";
@@ -120,7 +120,7 @@ namespace taihu::test
             const auto            log    = temp.path() / "log.txt";
 
             std::ofstream { source, std::ios::binary } << text;
-            compiled = run( std::format( "\"{}\" \"{}\" -o \"{}\"", TAIHU_EXE, source.string(), exe.string() ), log );
+            compiled = run( std::format( "\"{}\" {} \"{}\" -o \"{}\"", TAIHU_EXE, options, source.string(), exe.string() ), log );
             if ( compiled == 0 ) exit_code = run( std::format( "\"{}\"", exe.string() ), log );
         }
 

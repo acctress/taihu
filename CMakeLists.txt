@@ -114,6 +114,10 @@ if (TAIHU_TESTS)
             "  `-IntegerLiteral <9:12> 'int' 42${TAIHU_NL}$")
     taihu_cli_test(dump_ast "${TAIHU_AST}" --dump-ast "${TAIHU_RETURNS_C}")
     taihu_cli_test(dump_ir "^define @first.*return 1${TAIHU_NL}.*define @main.*return 42${TAIHU_NL}" --dump-ir "${TAIHU_RETURNS_C}")
+    set(TAIHU_ARITHMETIC_C "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/arithmetic.c")
+    taihu_cli_test(dump_ir_O0 "imul.*brif" --dump-ir "${TAIHU_ARITHMETIC_C}")
+    taihu_cli_test(dump_ir_O1 "block0:${TAIHU_NL}    jump .*[(]42[)]" -O1 --dump-ir "${TAIHU_ARITHMETIC_C}")
+    taihu_cli_test(opt_unknown "expected one of 0, 1" -O2 "${TAIHU_ARITHMETIC_C}")
     taihu_cli_test(verbose "^clang .*Build Summary: 4/4 steps succeeded${TAIHU_NL}link verbose.exe success [0-9.]+[mu]?s${TAIHU_NL}[+]- compile [^\n]*returns.c success .*   [+]- parse success .*   [+]- codegen success "
             --verbose "${TAIHU_RETURNS_C}" -o verbose.exe)
     taihu_cli_test(verbose_failure "E0300.*Build Summary: 0/3 steps succeeded. 1 failed${TAIHU_NL}link broken.exe transitive failure${TAIHU_NL}[+]- compile [^\n]*broken.c transitive failure${TAIHU_NL}   [+]- parse failure "
