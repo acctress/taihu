@@ -19,6 +19,7 @@ export namespace taihu::ast
             conditional_operator,
             array_subscript_expr,
             implicit_cast_expr,
+            return_stmt,
             count
         };
 
@@ -28,18 +29,14 @@ export namespace taihu::ast
         [[nodiscard]] StmtClass get_stmt_class() const noexcept
         { return m_class; }
 
-        [[nodiscard]] std::string_view         get_stmt_class_name() const noexcept;
-        [[nodiscard]] std::span< Stmt* const > children() const noexcept;
-        [[nodiscard]] support::SourceLocation  get_begin_loc() const noexcept;
-        [[nodiscard]] support::SourceLocation  get_end_loc() const noexcept;
-
         [[nodiscard]] support::SourceRange get_source_range() const noexcept
-        { return { get_begin_loc(), get_end_loc() }; }
+        { return m_range; }
 
     protected:
-        explicit Stmt( const StmtClass clazz ) noexcept : m_class { clazz } { }
+        explicit Stmt( const StmtClass clazz, const support::SourceRange range ) noexcept : m_class { clazz }, m_range { range } { }
 
     private:
-        StmtClass m_class {};
+        StmtClass            m_class {};
+        support::SourceRange m_range;
     };
 } // namespace taihu::ast

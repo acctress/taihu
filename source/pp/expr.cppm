@@ -17,7 +17,7 @@ export namespace taihu::pp
     {
     public:
         IfExpr( std::span< const lex::Token > tokens, support::SourceRange where, std::string_view directive,
-                support::DiagnosticEngine& diags, Spell spell );
+                support::DiagnosticEngine& diags, lex::Standard standard, Spell spell );
 
         [[nodiscard]] std::optional< Value > evaluate();
 
@@ -26,6 +26,7 @@ export namespace taihu::pp
         support::SourceRange          m_where;
         std::string_view              m_directive;
         support::DiagnosticEngine&    m_diags;
+        lex::Standard                 m_standard;
         Spell                         m_spell;
         std::size_t                   m_pos {};
         bool                          m_failed {};
@@ -72,11 +73,12 @@ export namespace taihu::pp
     }
 
     IfExpr::IfExpr( const std::span< const lex::Token > tokens, const support::SourceRange where, const std::string_view directive,
-                    support::DiagnosticEngine& diags, Spell spell ) :
+                    support::DiagnosticEngine& diags, const lex::Standard standard, Spell spell ) :
         m_tokens { tokens },
         m_where { where },
         m_directive { directive },
         m_diags { diags },
+        m_standard { standard },
         m_spell { std::move( spell ) }
     {
     }
@@ -211,7 +213,7 @@ export namespace taihu::pp
 
             case lex::TokenKind::pp_number: return number( token );
             case lex::TokenKind::char_constant: return character( token );
-            case lex::TokenKind::identifier: return { m_spell( token ) == "true" ? 1u : 0u, false };
+            case lex::TokenKind::identifier: return { m_standard == lex::Standard::c23 && m_spell( token ) == "true" ? 1u : 0u, false };
             case lex::TokenKind::string_literal: fail( token.range(), "strings are not allowed here" ); return {};
             default: fail( token.range(), "expected a value here" ); return {};
         }

@@ -70,6 +70,8 @@ if (TAIHU_TESTS)
     file(GLOB TAIHU_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
     add_executable(taihu_tests ${TAIHU_TEST_SOURCES})
     target_link_libraries(taihu_tests PRIVATE taihu_core Catch2::Catch2WithMain)
+    target_compile_definitions(taihu_tests PRIVATE TAIHU_EXE="$<TARGET_FILE:taihu>")
+    add_dependencies(taihu_tests taihu)
 
     enable_testing()
     include("${catch2_SOURCE_DIR}/extras/Catch.cmake")
@@ -92,5 +94,31 @@ if (TAIHU_TESTS)
     taihu_cli_test(typo "did you mean '--dt'" --dtt "${TAIHU_MACROS_C}")
     taihu_cli_test(missing_value "'-D <name\\[=value\\]>' needs a value" "${TAIHU_MACROS_C}" -D)
     taihu_cli_test(define_forms "int level = 5.*name = 6" -EP -D LEVEL=5 -D=NAME=6 "${TAIHU_MACROS_C}")
+    set(TAIHU_STANDARD_C "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/standard.c")
+    taihu_cli_test(std_default "version = 202311L" -E "${TAIHU_STANDARD_C}")
+    taihu_cli_test(std_c23 "version = 202311L" -E -std=c23 "${TAIHU_STANDARD_C}")
+    taihu_cli_test(std_c11 "version = 201112L" -E -std=c11 "${TAIHU_STANDARD_C}")
+    taihu_cli_test(std_two_dashes "version = 201112L" -E --std=c11 "${TAIHU_STANDARD_C}")
+    taihu_cli_test(std_unknown "expected one of c11, c23" -E -std=c99 "${TAIHU_STANDARD_C}")
+    set(TAIHU_RETURNS_C "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/returns.c")
+    set(TAIHU_BROKEN_C "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/broken.c")
+    set(TAIHU_NL "\r?\n")
+    string(CONCAT TAIHU_AST
+            "^FunctionDecl first${TAIHU_NL}"
+            "[|]-ReturnStmt <3:5>${TAIHU_NL}"
+            "[|] `-IntegerLiteral <3:12> 'int' 1${TAIHU_NL}"
+            "`-ReturnStmt <4:5>${TAIHU_NL}"
+            "  `-IntegerLiteral <4:12> 'int' 2${TAIHU_NL}"
+            "FunctionDecl main${TAIHU_NL}"
+            "`-ReturnStmt <9:5>${TAIHU_NL}"
+            "  `-IntegerLiteral <9:12> 'int' 42${TAIHU_NL}$")
+    taihu_cli_test(dump_ast "${TAIHU_AST}" --dump-ast "${TAIHU_RETURNS_C}")
+    taihu_cli_test(dump_ir "^define @first.*return 1${TAIHU_NL}.*define @main.*return 42${TAIHU_NL}" --dump-ir "${TAIHU_RETURNS_C}")
+    taihu_cli_test(verbose "^clang .*Build Summary: 4/4 steps succeeded${TAIHU_NL}link verbose.exe success [0-9.]+[mu]?s${TAIHU_NL}[+]- compile [^\n]*returns.c success .*   [+]- parse success .*   [+]- codegen success "
+            --verbose "${TAIHU_RETURNS_C}" -o verbose.exe)
+    taihu_cli_test(verbose_failure "E0300.*Build Summary: 0/3 steps succeeded. 1 failed${TAIHU_NL}link broken.exe transitive failure${TAIHU_NL}[+]- compile [^\n]*broken.c transitive failure${TAIHU_NL}   [+]- parse failure "
+            --verbose "${TAIHU_BROKEN_C}" -o broken.exe)
+    taihu_cli_test(compile_only "^Build Summary: 3/3 steps succeeded${TAIHU_NL}compile [^\n]*returns.c success " --verbose -c "${TAIHU_RETURNS_C}" -o compile_only.obj)
+    taihu_cli_test(compile_only_output "error: -c with -o takes one file" -c "${TAIHU_RETURNS_C}" "${TAIHU_MACROS_C}" -o two.obj)
     taihu_cli_test(double_dash "cannot open `-missing.c`" -E -- -missing.c)
 endif ()

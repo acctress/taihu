@@ -252,6 +252,7 @@ export namespace taihu::ast
             "char",        "signed char", "short", "int",           "long",           "long long",    "float",         "double",
             "long double",
         };
+
         return names[ std::to_underlying( m_kind ) ];
     }
 } // namespace taihu::ast
