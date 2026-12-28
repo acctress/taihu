@@ -184,8 +184,10 @@ export namespace taihu::pp
         for ( const auto& [ text, kind ] : directives ) m_directives.emplace( interner.intern( text ), kind );
 
         push_file( main );
-        m_builtin = sources.add_file( "<builtin>", "#define __STDC__ 1\n"
-                                                   "#define __STDC_VERSION__ 202311L\n"
+        m_builtin = sources.add_file( "<builtin>", std::string { options.standard == lex::Standard::c11
+                                                                     ? "#define __STDC_VERSION__ 201112L\n"
+                                                                     : "#define __STDC_VERSION__ 202311L\n" }
+                                                 + "#define __STDC__ 1\n"
                                                    "#define __STDC_HOSTED__ 1\n"
                                                    "#define __STDC_UTF_16__ 1\n"
                                                    "#define __STDC_UTF_32__ 1\n"
@@ -1317,6 +1319,7 @@ export namespace taihu::pp
                 { line.front().location, line.back().range().end },
             spelling( directive ),
             m_diags,
+            m_options.standard,
             [ this ]( const lex::Token& token )
             {
                 return cleaned( token );

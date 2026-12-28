@@ -64,8 +64,7 @@ export namespace taihu::pp
         else if ( token.has( TokenFlags::leading_space ) )
             m_out += ' ';
 
-        const auto text     = m_preprocessor.spelling( token );
-        const auto spelling = token.has( TokenFlags::needs_cleaning ) ? lex::clean_spelling( text ) : std::string { text };
+        const auto spelling = m_preprocessor.cleaned( token );
 
         if ( token.has( TokenFlags::no_expand ) ) m_painter.paint_into( m_out, spelling, painted_style );
         else if ( m_sources.is_expansion( token.location ) )

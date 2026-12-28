@@ -76,9 +76,15 @@ namespace taihu::lex
 
 export namespace taihu::lex
 {
+    enum class Standard : std::uint8_t
+    {
+        c11,
+        c23
+    };
+
     struct LexerOptions
     {
-        bool trigraphs { false };
+        Standard standard { Standard::c23 };
     };
 
     class Lexer
@@ -156,7 +162,7 @@ export namespace taihu::lex
                 continue;
             }
 
-            if ( options.trigraphs && raw.substr( i, 2 ) == "??" && i + 2 < raw.size() )
+            if ( options.standard == Standard::c11 && raw.substr( i, 2 ) == "??" && i + 2 < raw.size() )
                 if ( const char t = trigraph( raw[ i + 2 ] ) )
                 {
                     if ( t == '\\' && i + 3 < raw.size() && raw[ i + 3 ] == '\n' )
@@ -201,7 +207,7 @@ export namespace taihu::lex
 
         if ( c == '"' || c == '\'' ) return lex_quoted( start, c, Encoding::none );
 
-        if ( c == 'u' && ahead( 1 ) == '8' && ( ahead( 2 ) == '"' || ahead( 2 ) == '\'' ) )
+        if ( c == 'u' && ahead( 1 ) == '8' && ( ahead( 2 ) == '"' || ( ahead( 2 ) == '\'' && m_options.standard == Standard::c23 ) ) )
         {
             advance();
             advance();
@@ -250,7 +256,7 @@ export namespace taihu::lex
                 advance();
             }
             //! pp-number ' digit, pp-number ' nondigit
-            else if ( c == '\'' && ( is_digit( ahead( 1 ) ) || is_nondigit( ahead( 1 ) ) ) )
+            else if ( c == '\'' && m_options.standard == Standard::c23 && ( is_digit( ahead( 1 ) ) || is_nondigit( ahead( 1 ) ) ) )
             {
                 advance();
                 advance();
@@ -534,7 +540,7 @@ export namespace taihu::lex
                 size += 2;
                 continue;
             }
-            if ( m_options.trigraphs && at[ 0 ] == '?' && at[ 1 ] == '?' )
+            if ( m_options.standard == Standard::c11 && at[ 0 ] == '?' && at[ 1 ] == '?' )
             {
                 if ( const char t = trigraph( at[ 2 ] ) )
                 {

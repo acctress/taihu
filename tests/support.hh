@@ -61,7 +61,9 @@ namespace taihu::test
         pp::Preprocessor          preprocessor;
         std::vector< lex::Token > tokens;
 
-        explicit Preprocessed( const std::string_view text ) : Buffer { text }, preprocessor { sources, diags, interner, file }
+        explicit Preprocessed( const std::string_view text, const lex::LexerOptions options = {} ) :
+            Buffer { text },
+            preprocessor { sources, diags, interner, file, options }
         {
             for ( auto token = preprocessor.next(); !token.is( lex::TokenKind::eof ); token = preprocessor.next() )
                 tokens.push_back( token );

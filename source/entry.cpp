@@ -7,6 +7,13 @@ import taihu.lex;
 import taihu.pp;
 
 using namespace taihu::support;
+using taihu::lex::Standard;
+
+template <>
+inline constexpr std::array clapp::choices< Standard > {
+    clapp::Choice< Standard > { "c11", Standard::c11 },
+    clapp::Choice< Standard > { "c23", Standard::c23 },
+};
 
 namespace
 {
@@ -15,6 +22,7 @@ namespace
         bool                       dump_tokens {};
         bool                       preprocess_only {};
         bool                       no_line_markers {};
+        Standard                   standard { Standard::c23 };
         std::vector< std::string > defines;
         std::vector< std::string > include_dirs;
         std::vector< std::string > inputs;
@@ -52,7 +60,7 @@ namespace
     void preprocess( SourceManager& sources, DiagnosticEngine& diags, Interner& interner, const FileId file,
                      const std::optional< FileId > defines, const Options& options )
     {
-        taihu::pp::Preprocessor preprocessor { sources, diags, interner, file };
+        taihu::pp::Preprocessor preprocessor { sources, diags, interner, file, { options.standard } };
 
         for ( const auto& dir : options.include_dirs ) preprocessor.add_include_dir( dir );
         if ( defines ) preprocessor.push_file( *defines );
@@ -84,11 +92,20 @@ std::int32_t main( const int argc, const char* const * argv )
               .arg( &Options::dump_tokens, "--dt", "print each file's tokens after preprocessing and stop" )
               .arg( &Options::preprocess_only, "-E", "print each file after preprocessing and stop" )
               .arg( &Options::no_line_markers, "-P", "leave line markers out of the -E output" )
+              .arg( &Options::standard, "--std <standard>", "the C standard to follow, also written -std=<standard>" )
               .arg( &Options::defines, "-D <name[=value]>", "define a macro" )
               .arg( &Options::include_dirs, "-I <dir>", "search this folder for header files" )
               .arg( &Options::inputs, "<files>", "C source files", clapp::required );
 
-    const auto parsed = command.parse( argc, argv );
+    std::vector< std::string > args { argv, argv + argc };
+    for ( auto& arg : args )
+    {
+        if ( arg == "--" ) break;
+        if ( arg == "-std" || arg.starts_with( "-std=" ) ) arg.insert( 0, "-" );
+    }
+    const auto pointers = args | std::views::transform( &std::string::c_str ) | std::ranges::to< std::vector >();
+
+    const auto parsed = command.parse( argc, pointers.data() );
     if ( !parsed ) return parsed.error().show();
     const Options& options = *parsed;
 
