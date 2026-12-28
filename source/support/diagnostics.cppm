@@ -69,6 +69,9 @@ export namespace taihu::support
         invalid_unary_operand,
         invalid_subscript,
         incompatible_conditional,
+        expected_name,
+        codegen_failed,
+        link_failed,
         count
     };
 
@@ -124,6 +127,9 @@ export namespace taihu::support
             "invalid_unary_operand",
             "invalid_subscript",
             "incompatible_conditional",
+            "expected_name",
+            "codegen_failed",
+            "link_failed",
         };
     };
 
@@ -252,6 +258,9 @@ export namespace taihu::support
               "C23 §6.5.3.2" },
          { DiagnosticId::incompatible_conditional, Severity::error, "E0311", "", "incompatible operand types in `?:` (`{}` and `{}`)",
               "C23 §6.5.16p3" },
+         { DiagnosticId::expected_name, Severity::error, "E0312", "", "expected a name", "C23 §6.7.7" },
+         { DiagnosticId::codegen_failed, Severity::error, "E0400", "", "{}", "" },
+         { DiagnosticId::link_failed, Severity::error, "E0401", "", "linking `{}` failed", "" },
          }
     };
 

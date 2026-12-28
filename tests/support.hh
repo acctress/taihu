@@ -4,6 +4,9 @@ import std;
 import taihu.support;
 import taihu.lex;
 import taihu.pp;
+import taihu.ast;
+import taihu.parse;
+import taihu.driver;
 
 namespace taihu::test
 {
@@ -85,6 +88,49 @@ namespace taihu::test
             pp::Printer printer { sources, preprocessor, options };
             for ( const auto& token : tokens ) printer.add( token );
             return printer.finish();
+        }
+    };
+
+    struct Parsed : Buffer
+    {
+        pp::Preprocessor                 preprocessor;
+        ast::ASTCtx                      ctx;
+        std::vector< ast::FunctionDecl > functions;
+
+        explicit Parsed( const std::string_view text ) :
+            Buffer { text },
+            preprocessor { sources, diags, interner, file },
+            ctx { sources },
+            functions { parse::Parser { preprocessor, ctx, diags, interner }.parse() }
+        {
+        }
+    };
+
+    struct Program
+    {
+        int         compiled {};
+        int         exit_code {};
+        std::string output;
+
+        explicit Program( const std::string_view text )
+        {
+            const driver::TempDir temp;
+            const auto            source = temp.path() / "test.c";
+            const auto            exe    = temp.path() / "test.exe";
+            const auto            log    = temp.path() / "log.txt";
+
+            std::ofstream { source, std::ios::binary } << text;
+            compiled = run( std::format( "\"{}\" \"{}\" -o \"{}\"", TAIHU_EXE, source.string(), exe.string() ), log );
+            if ( compiled == 0 ) exit_code = run( std::format( "\"{}\"", exe.string() ), log );
+        }
+
+    private:
+        int run( const std::string& command, const std::filesystem::path& log )
+        {
+            const auto    code = std::system( std::format( "\"{} > \"{}\" 2>&1\"", command, log.string() ).c_str() );
+            std::ifstream file { log, std::ios::binary };
+            output.assign( std::istreambuf_iterator< char > { file }, {} );
+            return code;
         }
     };
 } // namespace taihu::test
