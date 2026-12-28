@@ -143,7 +143,6 @@ export namespace taihu::support
 
             for ( const auto& help : diagnostic.help ) footer( "help", m_theme.help, help );
             for ( const auto& note : diagnostic.notes ) footer( "note", m_theme.note, note );
-            if ( !info.spec.empty() ) footer( "spec", m_theme.spec, paint( info.spec, m_theme.spec ) );
 
             for ( const auto& suggestion : diagnostic.suggestions ) render_suggestion( out, suggestion, width );
 

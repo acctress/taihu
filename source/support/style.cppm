@@ -144,7 +144,6 @@ export namespace taihu::support
         Style            gutter;
         Style            secondary;
         Style            label;
-        Style            spec;
     };
 
     inline constexpr Theme theme_classic {
@@ -158,7 +157,6 @@ export namespace taihu::support
         .gutter    = { .fg = Color::rgb( 185, 170, 255 ) },
         .secondary = { .fg = Color::rgb( 185, 170, 255 ), .bold = true },
         .label     = {},
-        .spec      = { .fg = Color::rgb( 170, 165, 195 ), .italic = true },
     };
 
     [[nodiscard]] inline std::optional< std::string > environment( const char* name )
