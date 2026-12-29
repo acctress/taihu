@@ -12,10 +12,10 @@ namespace taihu::test
 {
     struct Buffer
     {
-        support::SourceManager   sources;
-        support::Interner        interner;
+        support::SourceManager    sources;
+        support::Interner         interner;
         support::DiagnosticEngine diags { sources };
-        support::FileId          file;
+        support::FileId           file;
 
         explicit Buffer( const std::string_view text ) : file { sources.add_file( "<test>", std::string { text } ) } { }
 
@@ -54,9 +54,7 @@ namespace taihu::test
         { return spelling( tokens.at( i ) ); }
 
         [[nodiscard]] std::vector< lex::TokenKind > kinds() const
-        {
-            return tokens | std::views::transform( &lex::Token::kind ) | std::ranges::to< std::vector >();
-        }
+        { return tokens | std::views::transform( &lex::Token::kind ) | std::ranges::to< std::vector >(); }
     };
 
     struct Preprocessed : Buffer
@@ -98,7 +96,9 @@ namespace taihu::test
         std::vector< ast::FunctionDecl > functions;
 
         explicit Parsed( const std::string_view text ) :
-            Buffer { text },
+            Buffer {
+                text
+        },
             preprocessor { sources, diags, interner, file },
             ctx { sources },
             functions { parse::Parser { preprocessor, ctx, diags, interner }.parse() }
@@ -110,6 +110,7 @@ namespace taihu::test
     {
         int         compiled {};
         int         exit_code {};
+        int         jit_exit_code {};
         std::string output;
 
         explicit Program( const std::string_view text, const std::string_view options = {} )
@@ -121,7 +122,10 @@ namespace taihu::test
 
             std::ofstream { source, std::ios::binary } << text;
             compiled = run( std::format( "\"{}\" {} \"{}\" -o \"{}\"", TAIHU_EXE, options, source.string(), exe.string() ), log );
-            if ( compiled == 0 ) exit_code = run( std::format( "\"{}\"", exe.string() ), log );
+            if ( compiled != 0 ) return;
+
+            jit_exit_code = run( std::format( "\"{}\" run {} \"{}\"", TAIHU_EXE, options, source.string() ), log );
+            exit_code     = run( std::format( "\"{}\"", exe.string() ), log );
         }
 
     private:

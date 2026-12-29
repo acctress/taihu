@@ -83,7 +83,8 @@ namespace
     }
 
     void compile( const SourceManager& sources, DiagnosticEngine& diags, Interner& interner, taihu::pp::Preprocessor& preprocessor,
-                  const std::filesystem::path& object, const Options& options, std::vector< Step >& steps )
+                  const std::filesystem::path& object, std::optional< taihu::codegen::Jit >& jit, const Options& options,
+                  std::vector< Step >& steps )
     {
         taihu::ast::ASTCtx                      ctx { sources };
         std::vector< taihu::ast::FunctionDecl > functions;
@@ -105,7 +106,8 @@ namespace
         run( steps, "codegen",
              [ & ]( Step& )
              {
-                 const auto written = taihu::codegen::write_object( ctx, functions, object, options.opt_level );
+                 const auto written
+                     = jit ? jit->add( ctx, functions ) : taihu::codegen::write_object( ctx, functions, object, options.opt_level );
                  if ( !written ) diags.report( DiagnosticId::codegen_failed, written.error() );
                  return written.has_value();
              } );
@@ -131,28 +133,38 @@ namespace
 
         if ( options.preprocess_only ) std::print( "{}", printer.finish() );
     }
+
+    clapp::Command< Options > shared_args( clapp::Command< Options > command )
+    {
+        return command.arg( &Options::verbose, "--verbose", "print commands before running them, then a summary of every step" )
+            .arg( &Options::standard, "--std <standard>", "the C standard to follow, also written -std=<standard>" )
+            .arg( &Options::opt_level, "-O <level>", "how much to optimise, written -O0 or -O1" )
+            .arg( &Options::defines, "-D <name[=value]>", "define a macro" )
+            .arg( &Options::include_dirs, "-I <dir>", "search this folder for header files" )
+            .arg( &Options::inputs, "<files>", "C source files", clapp::required );
+    }
 } // namespace
 
 std::int32_t main( const int argc, const char* const * argv )
 {
     use_utf8_console();
 
-    const auto command = clapp::Command< Options > { "taihu", "a C23 compiler built on xiao" }
+    const clapp::Theme theme { .heading = clapp::orange | clapp::bold, .name = clapp::grey, .value = clapp::peach };
+
+    const auto run_command
+        = clapp::Command< Options > { "taihu run", "compile a program in memory and run it" }.theme( theme ).with( shared_args );
+
+    const auto command = clapp::Command< Options > { "taihu", "a C23 compiler built on xiao, use `taihu run <files>` to run a program" }
                              .version( std::format( "taihu {} (xiao {})", TAIHU_VERSION, xiao::version ) )
-                             .theme( { .heading = clapp::orange | clapp::bold, .name = clapp::grey, .value = clapp::peach } )
+                             .theme( theme )
                              .arg( &Options::dump_tokens, "--dt", "print each file's tokens after preprocessing and stop" )
                              .arg( &Options::dump_ast, "--dump-ast", "print each file's syntax tree and stop" )
                              .arg( &Options::dump_ir, "--dump-ir", "print each file's xiao IR and stop" )
-                             .arg( &Options::verbose, "--verbose", "print commands before running them, then a summary of every step" )
                              .arg( &Options::preprocess_only, "-E", "print each file after preprocessing and stop" )
                              .arg( &Options::no_line_markers, "-P", "leave line markers out of the -E output" )
-                             .arg( &Options::standard, "--std <standard>", "the C standard to follow, also written -std=<standard>" )
-                             .arg( &Options::opt_level, "-O <level>", "how much to optimise, written -O0 or -O1" )
                              .arg( &Options::compile_only, "-c", "write an object file for each file and don't link" )
                              .arg( &Options::output, "-o <file>", "where to write the result" )
-                             .arg( &Options::defines, "-D <name[=value]>", "define a macro" )
-                             .arg( &Options::include_dirs, "-I <dir>", "search this folder for header files" )
-                             .arg( &Options::inputs, "<files>", "C source files", clapp::required )
+                             .with( shared_args )
                              .check(
                                  []( const Options& options ) -> std::expected< void, std::string >
                                  {
@@ -167,9 +179,11 @@ std::int32_t main( const int argc, const char* const * argv )
         if ( arg == "--" ) break;
         if ( arg == "-std" || arg.starts_with( "-std=" ) ) arg.insert( 0, "-" );
     }
+    const bool run_program = args.size() > 1 && args[ 1 ] == "run";
+    if ( run_program ) args.erase( args.begin() + 1 );
     const auto pointers = args | std::views::transform( &std::string::c_str ) | std::ranges::to< std::vector >();
 
-    const auto parsed = command.parse( argc, pointers.data() );
+    const auto parsed = ( run_program ? run_command : command ).parse( static_cast< int >( pointers.size() ), pointers.data() );
     if ( !parsed ) return parsed.error().show();
     const Options& options = *parsed;
 
@@ -184,7 +198,9 @@ std::int32_t main( const int argc, const char* const * argv )
     const taihu::driver::TempDir         temp;
     std::vector< std::filesystem::path > objects;
     std::vector< Step >                  steps;
-    const bool                           only_preprocess = options.preprocess_only || options.dump_tokens;
+    std::optional< taihu::codegen::Jit > jit;
+    if ( run_program ) jit.emplace( options.opt_level );
+    const bool only_preprocess = options.preprocess_only || options.dump_tokens;
 
     const auto process = [ & ]( const std::string& input, Step& step )
     {
@@ -208,7 +224,7 @@ std::int32_t main( const int argc, const char* const * argv )
 
         taihu::pp::Preprocessor preprocessor { sources, diags, interner, *file, { options.standard } };
         set_up( preprocessor, defines, options );
-        compile( sources, diags, interner, preprocessor, object, options, step.children );
+        compile( sources, diags, interner, preprocessor, object, jit, options, step.children );
         objects.push_back( std::move( object ) );
         return diags.error_count() == before;
     };
@@ -224,12 +240,27 @@ std::int32_t main( const int argc, const char* const * argv )
     {
         const std::filesystem::path output = options.output.empty() ? "a.exe" : options.output;
         std::vector< Step >         root;
-        run( root, std::format( "link {}", output.generic_string() ),
+        run( root, jit ? "load program" : std::format( "link {}", output.generic_string() ),
              [ & ]( Step& step )
              {
                  step.children = std::move( steps );
                  if ( diags.error_count() > 0 ) return false;
-                 if ( taihu::driver::link( objects, output, options.verbose ) ) return true;
+
+                 if ( jit )
+                 {
+                     const auto loaded = jit->load();
+                     if ( !loaded ) diags.report( DiagnosticId::codegen_failed, loaded.error() );
+                     return loaded.has_value();
+                 }
+
+                 const auto linker = taihu::driver::find_linker();
+                 if ( !linker )
+                 {
+                     diags.report( DiagnosticId::no_linker ).help( "install LLVM, or add its `bin` folder to `PATH`" );
+                     return false;
+                 }
+
+                 if ( taihu::driver::link( *linker, objects, output, options.verbose ) ) return true;
                  diags.report( DiagnosticId::link_failed, output.generic_string() );
                  return false;
              } );
@@ -238,5 +269,6 @@ std::int32_t main( const int argc, const char* const * argv )
 
     if ( !diags.all().empty() ) std::print( stderr, "{}", renderer.render_all( diags ) );
     if ( options.verbose ) std::print( stderr, "{}", taihu::driver::Summary { Painter { color_enabled( stderr ) } }.render( steps ) );
-    return diags.error_count() > 0 ? 1 : 0;
+    if ( diags.error_count() > 0 ) return 1;
+    return jit ? jit->run() : 0;
 }

@@ -1,4 +1,5 @@
 export module taihu.parse;
+export import :keyword;
 import std;
 import taihu.support;
 import taihu.lex;
@@ -20,23 +21,30 @@ export namespace taihu::parse
         ast::ASTCtx&               m_ctx;
         support::DiagnosticEngine& m_diags;
         sema::Sema                 m_sema;
-        const support::Symbol*     m_int {};
-        const support::Symbol*     m_void {};
-        const support::Symbol*     m_return {};
+        Keywords                   m_keywords;
         lex::Token                 m_token {};
+        Keyword                    m_keyword {};
         support::SourceRange       m_previous {};
 
         void               advance();
-        [[nodiscard]] bool at( const support::Symbol* kw ) const;
         [[nodiscard]] bool at_name() const;
+        [[nodiscard]] bool at_type() const;
+        bool               accept( lex::TokenKind kind );
         bool               expect( lex::TokenKind kind, std::string_view text );
-        bool               expect( const support::Symbol* kw );
+        bool               expect( Keyword keyword );
+        bool               expect_name();
 
         std::optional< ast::FunctionDecl > function();
+        bool                               block( std::vector< const ast::Stmt* >& body );
+        bool                               declaration( std::vector< const ast::Stmt* >& body );
+        std::optional< ast::QualType >     type();
         const ast::Stmt*                   statement();
         const ast::Expr*                   expression();
+        const ast::Expr*                   conditional();
         const ast::Expr*                   binary( int min );
         const ast::Expr*                   unary();
+        const ast::Expr*                   parenthesised();
+        const ast::Expr*                   postfix( const ast::Expr* expr );
         const ast::Expr*                   primary();
         const ast::Expr*                   number();
     };
@@ -81,14 +89,38 @@ export namespace taihu::parse
         }
     }
 
+    [[nodiscard]] std::optional< ast::BinaryOp > compound_op( const lex::TokenKind kind ) noexcept
+    {
+        using enum lex::TokenKind;
+        switch ( kind )
+        {
+            case star_equal: return ast::BinaryOp::mul;
+            case slash_equal: return ast::BinaryOp::div;
+            case percent_equal: return ast::BinaryOp::rem;
+            case plus_equal: return ast::BinaryOp::add;
+            case minus_equal: return ast::BinaryOp::sub;
+            case less_less_equal: return ast::BinaryOp::shl;
+            case greater_greater_equal: return ast::BinaryOp::shr;
+            case amp_equal: return ast::BinaryOp::bit_and;
+            case caret_equal: return ast::BinaryOp::bit_xor;
+            case pipe_equal: return ast::BinaryOp::bit_or;
+            default: return std::nullopt;
+        }
+    }
+
+    [[nodiscard]] std::optional< ast::BinaryOp > step_op( const lex::TokenKind kind ) noexcept
+    {
+        if ( kind == lex::TokenKind::plus_plus ) return ast::BinaryOp::add;
+        if ( kind == lex::TokenKind::minus_minus ) return ast::BinaryOp::sub;
+        return std::nullopt;
+    }
+
     Parser::Parser( pp::Preprocessor& preprocessor, ast::ASTCtx& ctx, support::DiagnosticEngine& diags, support::Interner& interner ) :
         m_preprocessor { preprocessor },
         m_ctx { ctx },
         m_diags { diags },
-        m_sema { ctx },
-        m_int { interner.intern( "int" ) },
-        m_void { interner.intern( "void" ) },
-        m_return { interner.intern( "return" ) }
+        m_sema { ctx, diags },
+        m_keywords { interner }
     { advance(); }
 
     std::vector< ast::FunctionDecl > Parser::parse()
@@ -108,21 +140,25 @@ export namespace taihu::parse
     {
         m_previous = m_token.range();
         m_token    = m_preprocessor.next();
+        m_keyword  = m_token.is( lex::TokenKind::identifier ) ? m_keywords.find( m_token.symbol ) : Keyword::none;
     }
 
-    bool Parser::at( const support::Symbol* kw ) const
-    { return m_token.is( lex::TokenKind::identifier ) && m_token.symbol == kw; }
-
     bool Parser::at_name() const
-    { return m_token.is( lex::TokenKind::identifier ) && !at( m_int ) && !at( m_void ) && !at( m_return ); }
+    { return m_token.is( lex::TokenKind::identifier ) && m_keyword == Keyword::none; }
+
+    bool Parser::at_type() const
+    { return m_keyword >= Keyword::const_ && m_keyword <= Keyword::unsigned_; }
+
+    bool Parser::accept( const lex::TokenKind kind )
+    {
+        if ( !m_token.is( kind ) ) return false;
+        advance();
+        return true;
+    }
 
     bool Parser::expect( const lex::TokenKind kind, std::string_view text )
     {
-        if ( m_token.is( kind ) )
-        {
-            advance();
-            return true;
-        }
+        if ( accept( kind ) ) return true;
 
         m_diags.report( support::DiagnosticId::expected_token, text )
             .primary( m_previous, std::format( "expected `{}` after this", text ) )
@@ -130,15 +166,24 @@ export namespace taihu::parse
         return false;
     }
 
-    bool Parser::expect( const support::Symbol* kw )
+    bool Parser::expect( const Keyword keyword )
     {
-        if ( at( kw ) )
+        if ( m_keyword == keyword )
         {
             advance();
             return true;
         }
 
-        m_diags.report( support::DiagnosticId::expected_token, kw->text ).primary( m_token.range(), "found this instead" );
+        m_diags.report( support::DiagnosticId::expected_token, support::enum_name( keyword ) )
+            .primary( m_token.range(), "found this instead" );
+        return false;
+    }
+
+    bool Parser::expect_name()
+    {
+        if ( at_name() ) return true;
+
+        m_diags.report( support::DiagnosticId::expected_name ).primary( m_token.range(), "found this instead" );
         return false;
     }
 
@@ -146,45 +191,179 @@ export namespace taihu::parse
     {
         using lex::TokenKind;
 
-        if ( !expect( m_int ) ) return std::nullopt;
-
-        if ( !at_name() )
-        {
-            m_diags.report( support::DiagnosticId::expected_name ).primary( m_token.range(), "found this instead" );
-            return std::nullopt;
-        }
+        if ( !expect( Keyword::int_ ) || !expect_name() ) return std::nullopt;
 
         ast::FunctionDecl function { .name = m_token.symbol };
         advance();
 
         if ( !expect( TokenKind::l_paren, "(" ) ) return std::nullopt;
-        if ( at( m_void ) ) advance();
+        if ( m_keyword == Keyword::void_ ) advance();
         if ( !expect( TokenKind::r_paren, ")" ) || !expect( TokenKind::l_brace, "{" ) ) return std::nullopt;
 
-        while ( !m_token.is( TokenKind::r_brace ) )
-        {
-            const auto* parsed = statement();
-            if ( !parsed ) return std::nullopt;
-            function.body.push_back( parsed );
-        }
-
-        advance();
+        if ( !block( function.body ) ) return std::nullopt;
+        function.locals = m_sema.take_locals();
         return function;
+    }
+
+    bool Parser::block( std::vector< const ast::Stmt* >& body )
+    {
+        m_sema.enter_scope();
+        while ( !m_token.is( lex::TokenKind::r_brace ) && !m_token.is( lex::TokenKind::eof ) )
+        {
+            if ( at_type() )
+            {
+                if ( !declaration( body ) ) return false;
+                continue;
+            }
+
+            const auto* parsed = statement();
+            if ( !parsed ) return false;
+            body.push_back( parsed );
+        }
+        m_sema.leave_scope();
+        return expect( lex::TokenKind::r_brace, "}" );
+    }
+
+    bool Parser::declaration( std::vector< const ast::Stmt* >& body )
+    {
+        const auto declared = type();
+        if ( !declared ) return false;
+
+        do
+        {
+            if ( !expect_name() ) return false;
+
+            const auto* decl = m_sema.declare( m_token.symbol, m_token.range(), *declared );
+            if ( !decl ) return false;
+            advance();
+
+            const ast::Expr* init {};
+            if ( accept( lex::TokenKind::equal ) )
+            {
+                init = expression();
+                if ( !init ) return false;
+                init = m_sema.convert( init, declared->get_unqualified_type() );
+            }
+            body.push_back( m_ctx.create< ast::DeclStmt >( decl, init ) );
+        } while ( accept( lex::TokenKind::comma ) );
+
+        return expect( lex::TokenKind::semi, ";" );
+    }
+
+    std::optional< ast::QualType > Parser::type()
+    {
+        constexpr auto t_bool     = 1ull << 0;
+        constexpr auto t_char     = 1ull << 8;
+        constexpr auto t_short    = 1ull << 16;
+        constexpr auto t_int      = 1ull << 24;
+        constexpr auto t_long     = 1ull << 32;
+        constexpr auto t_signed   = 1ull << 40;
+        constexpr auto t_unsigned = 1ull << 48;
+
+        const auto    begin = m_token.location;
+        std::uint64_t words {};
+        bool          is_const {};
+
+        for ( ; at_type(); advance() ) switch ( m_keyword )
+            {
+                case Keyword::const_: is_const = true; break;
+                case Keyword::bool_:
+                case Keyword::old_bool: words += t_bool; break;
+                case Keyword::char_: words += t_char; break;
+                case Keyword::short_: words += t_short; break;
+                case Keyword::int_: words += t_int; break;
+                case Keyword::long_: words += t_long; break;
+                case Keyword::signed_: words += t_signed; break;
+                default: words += t_unsigned; break;
+            }
+
+        const auto named = [ & ]() -> ast::QualType
+        {
+            switch ( words )
+            {
+                case t_bool: return m_ctx.bool_ty;
+                case t_char: return m_ctx.char_ty;
+                case t_signed + t_char: return m_ctx.signed_char_ty;
+                case t_unsigned + t_char: return m_ctx.unsigned_char_ty;
+                case t_short:
+                case t_short + t_int:
+                case t_signed + t_short:
+                case t_signed + t_short + t_int: return m_ctx.short_ty;
+                case t_unsigned + t_short:
+                case t_unsigned + t_short + t_int: return m_ctx.unsigned_short_ty;
+                case t_int:
+                case t_signed:
+                case t_signed + t_int: return m_ctx.int_ty;
+                case t_unsigned:
+                case t_unsigned + t_int: return m_ctx.unsigned_int_ty;
+                case t_long:
+                case t_long + t_int:
+                case t_signed + t_long:
+                case t_signed + t_long + t_int: return m_ctx.long_ty;
+                case t_unsigned + t_long:
+                case t_unsigned + t_long + t_int: return m_ctx.unsigned_long_ty;
+                case 2 * t_long:
+                case 2 * t_long + t_int:
+                case t_signed + 2 * t_long:
+                case t_signed + 2 * t_long + t_int: return m_ctx.long_long_ty;
+                case t_unsigned + 2 * t_long:
+                case t_unsigned + 2 * t_long + t_int: return m_ctx.unsigned_long_long_ty;
+                default: return {};
+            }
+        }();
+
+        if ( named.is_null() )
+        {
+            m_diags.report( support::DiagnosticId::invalid_type ).primary( { begin, m_previous.end } );
+            return std::nullopt;
+        }
+        return is_const ? named.with_const() : named;
     }
 
     const ast::Stmt* Parser::statement()
     {
         const auto begin = m_token.location;
-        if ( !expect( m_return ) ) return nullptr;
+
+        if ( accept( lex::TokenKind::semi ) ) return m_ctx.create< ast::NullStmt >( m_previous );
+
+        if ( accept( lex::TokenKind::l_brace ) )
+        {
+            std::vector< const ast::Stmt* > body;
+            if ( !block( body ) ) return nullptr;
+
+            const auto stored = m_ctx.allocate_array< const ast::Stmt* >( body.size() );
+            std::ranges::copy( body, stored.begin() );
+            return m_ctx.create< ast::CompoundStmt >( support::SourceRange { begin, m_previous.end }, stored );
+        }
+
+        const bool returns = m_keyword == Keyword::return_;
+        if ( returns ) advance();
 
         const auto* value = expression();
-        const auto  end   = m_token.range().end;
         if ( !value || !expect( lex::TokenKind::semi, ";" ) ) return nullptr;
+        if ( !returns ) return value;
 
-        return m_ctx.create< ast::ReturnStmt >( support::SourceRange { begin, end }, m_sema.convert( value, m_ctx.int_ty ) );
+        return m_ctx.create< ast::ReturnStmt >( support::SourceRange { begin, m_previous.end }, m_sema.convert( value, m_ctx.int_ty ) );
     }
 
     const ast::Expr* Parser::expression()
+    {
+        const auto* target = conditional();
+        if ( !target ) return nullptr;
+
+        const auto kind = m_token.kind;
+        const auto op   = compound_op( kind );
+        if ( !op && kind != lex::TokenKind::equal ) return target;
+        advance();
+
+        const auto* value = expression();
+        if ( !value ) return nullptr;
+
+        const support::SourceRange range { target->get_source_range().begin, value->get_source_range().end };
+        return m_sema.assign( range, target, op ? m_sema.binary( *op, target, value ) : value );
+    }
+
+    const ast::Expr* Parser::conditional()
     {
         const auto* condition = binary( 1 );
         if ( !condition || !m_token.is( lex::TokenKind::question ) ) return condition;
@@ -193,7 +372,7 @@ export namespace taihu::parse
         const auto* yes = expression();
         if ( !yes || !expect( lex::TokenKind::colon, ":" ) ) return nullptr;
 
-        const auto* no = expression();
+        const auto* no = conditional();
         return no ? m_sema.conditional( condition, yes, no ) : nullptr;
     }
 
@@ -215,25 +394,72 @@ export namespace taihu::parse
 
     const ast::Expr* Parser::unary()
     {
-        const auto op = unary_op( m_token.kind );
-        if ( !op ) return primary();
+        const auto op   = unary_op( m_token.kind );
+        const auto step = step_op( m_token.kind );
+        if ( m_token.is( lex::TokenKind::l_paren ) ) return parenthesised();
+        if ( !op && !step ) return postfix( primary() );
 
         const auto begin = m_token.location;
         advance();
 
         const auto* operand = unary();
-        return operand ? m_sema.unary( begin, *op, operand ) : nullptr;
+        if ( !operand ) return nullptr;
+        return op ? m_sema.unary( begin, *op, operand ) : m_sema.step( { begin, operand->get_source_range().end }, *step, operand, false );
+    }
+
+    const ast::Expr* Parser::parenthesised()
+    {
+        const auto begin = m_token.location;
+        advance();
+
+        if ( !at_type() )
+        {
+            const auto* inner = expression();
+            return inner && expect( lex::TokenKind::r_paren, ")" ) ? postfix( inner ) : nullptr;
+        }
+
+        const auto target = type();
+        if ( !target || !expect( lex::TokenKind::r_paren, ")" ) ) return nullptr;
+
+        const auto* operand = unary();
+        return operand ? m_sema.cast( begin, *target, operand ) : nullptr;
+    }
+
+    const ast::Expr* Parser::postfix( const ast::Expr* expr )
+    {
+        while ( expr )
+        {
+            const auto step = step_op( m_token.kind );
+            if ( !step ) break;
+            advance();
+            expr = m_sema.step( { expr->get_source_range().begin, m_previous.end }, *step, expr, true );
+        }
+        return expr;
     }
 
     const ast::Expr* Parser::primary()
     {
         if ( m_token.is( lex::TokenKind::pp_number ) ) return number();
 
-        if ( m_token.is( lex::TokenKind::l_paren ) )
+        if ( at_name() )
         {
+            const auto* symbol = m_token.symbol;
             advance();
-            const auto* inner = expression();
-            return inner && expect( lex::TokenKind::r_paren, ")" ) ? inner : nullptr;
+            return m_sema.name( symbol, m_previous );
+        }
+
+        if ( m_token.is( lex::TokenKind::char_constant ) )
+        {
+            const auto token = m_token;
+            advance();
+            return m_sema.character( token.range(), m_preprocessor.cleaned( token ), token.encoding );
+        }
+
+        if ( m_keyword == Keyword::true_ || m_keyword == Keyword::false_ )
+        {
+            const std::uint64_t value = m_keyword == Keyword::true_;
+            advance();
+            return m_ctx.create< ast::IntegerLiteral >( m_previous, value, m_ctx.bool_ty );
         }
 
         m_diags.report( support::DiagnosticId::expected_expression ).primary( m_token.range(), "found this instead" );
@@ -256,7 +482,7 @@ export namespace taihu::parse
             return nullptr;
         }
 
-        const auto value = literal.get_int_value();
+        const auto  value  = literal.get_int_value();
         const auto* result = value ? m_sema.integer( range, *value, literal ) : nullptr;
 
         if ( !result )

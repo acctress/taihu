@@ -18,8 +18,14 @@ export namespace taihu::ast
             binary_operator,
             conditional_operator,
             array_subscript_expr,
+            decl_ref_expr,
+            assign_expr,
+            explicit_cast_expr,
             implicit_cast_expr,
             return_stmt,
+            decl_stmt,
+            compound_stmt,
+            null_stmt,
             count
         };
 

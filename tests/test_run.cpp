@@ -11,6 +11,7 @@ TEST_CASE( "a program exits with the value main returns", "[run]" )
     CAPTURE( program.output );
     CHECK( program.compiled == 0 );
     CHECK( program.exit_code == 42 );
+    CHECK( program.jit_exit_code == 42 );
 }
 
 TEST_CASE( "main without a return exits with 0", "[run]" )
@@ -19,6 +20,7 @@ TEST_CASE( "main without a return exits with 0", "[run]" )
     CAPTURE( program.output );
     CHECK( program.compiled == 0 );
     CHECK( program.exit_code == 0 );
+    CHECK( program.jit_exit_code == 0 );
 }
 
 TEST_CASE( "the first return wins", "[run]" )
@@ -27,6 +29,7 @@ TEST_CASE( "the first return wins", "[run]" )
     CAPTURE( program.output );
     CHECK( program.compiled == 0 );
     CHECK( program.exit_code == 7 );
+    CHECK( program.jit_exit_code == 7 );
 }
 
 TEST_CASE( "integer expressions", "[run]" )
@@ -56,6 +59,7 @@ TEST_CASE( "integer expressions", "[run]" )
     CAPTURE( program.output );
     CHECK( program.compiled == 0 );
     CHECK( program.exit_code == 42 );
+    CHECK( program.jit_exit_code == 42 );
 }
 
 TEST_CASE( "only the operands that are needed run", "[run]" )
@@ -66,6 +70,38 @@ TEST_CASE( "only the operands that are needed run", "[run]" )
     CAPTURE( program.output );
     CHECK( program.compiled == 0 );
     CHECK( program.exit_code == 7 );
+    CHECK( program.jit_exit_code == 7 );
+}
+
+TEST_CASE( "local variables", "[run]" )
+{
+    const auto* level = GENERATE( "-O0", "-O1" );
+    CAPTURE( level );
+    const Program program { R"(
+        int main(void)
+        {
+            int failed = 0;
+            { long long x = 40; x += 2; failed = failed ? failed : x == 42 ? 0 : 1; }
+            { int a = 1, b = a + 1, c; c = b = 5; failed = failed ? failed : a == 1 && b == 5 && c == 5 ? 0 : 2; }
+            { int x = 1; { int x = 2; x = 3; } failed = failed ? failed : x == 1 ? 0 : 3; }
+            { int x = 1; { x = 3; }; failed = failed ? failed : x == 3 ? 0 : 4; }
+            { int i = 5; int a = i++, b = ++i, c = i--, d = --i; failed = failed ? failed : a == 5 && b == 7 && c == 7 && d == 5 ? 0 : 5; }
+            { unsigned char c = 255; c++; failed = failed ? failed : c == 0 ? 0 : 6; }
+            { signed char c = 127; c += 1; failed = failed ? failed : c == -128 ? 0 : 7; }
+            { short s = -1; unsigned short u = s; failed = failed ? failed : u == 65535 ? 0 : 8; }
+            { bool b = 0x100000000; b++; failed = failed ? failed : b == 1 ? 0 : 9; }
+            { int x = (char) 300 + (bool) 7 + (unsigned char) -1; failed = failed ? failed : x == 300 ? 0 : 10; }
+            { int x = 'a' + '\n' + '\xff' + true; failed = failed ? failed : x == 107 ? 0 : 11; }
+            { int x = 1; 0 && (x = 2); 1 || (x = 3); 1 && (x += 4); failed = failed ? failed : x == 5 ? 0 : 12; }
+            { int x = 0, y = 0; x == 0 ? (y = 7) : (x = 9); failed = failed ? failed : x == 0 && y == 7 ? 0 : 13; }
+            { int x = 100; x -= 1; x *= 2; x /= 3; x %= 50; x <<= 3; x >>= 1; x &= 100; x |= 3; x ^= 1; failed = failed ? failed : x == 66 ? 0 : 14; }
+            return failed;
+        })",
+                            level };
+    CAPTURE( program.output );
+    CHECK( program.compiled == 0 );
+    CHECK( program.exit_code == 0 );
+    CHECK( program.jit_exit_code == 0 );
 }
 
 TEST_CASE( "a function defined twice is an error", "[run]" )

@@ -88,14 +88,35 @@ export namespace taihu::driver
         }
     };
 
-    [[nodiscard]] bool link( const std::span< const std::filesystem::path > objects, const std::filesystem::path& output,
-                             const bool verbose = false )
+    inline constexpr std::array< std::string_view, 3 > linkers { "lld-link", "clang", "gcc" };
+
+    [[nodiscard]] std::optional< std::filesystem::path > find_linker()
     {
-        std::string command = "clang";
+        const auto path = support::environment( "PATH" ).value_or( "" );
+        for ( const auto name : linkers )
+            for ( const auto folder : path | std::views::split( ';' ) )
+            {
+                auto            candidate = std::filesystem::path { std::string_view { folder } } / std::format( "{}.exe", name );
+                std::error_code error;
+                if ( candidate.is_absolute() && std::filesystem::is_regular_file( candidate, error ) ) return candidate;
+            }
+        return std::nullopt;
+    }
+
+    [[nodiscard]] bool link( const std::filesystem::path& linker, const std::span< const std::filesystem::path > objects,
+                             const std::filesystem::path& output, const bool verbose = false )
+    {
+        auto command = std::format( "\"{}\"", linker.string() );
         for ( const auto& object : objects ) std::format_to( std::back_inserter( command ), " \"{}\"", object.string() );
-        std::format_to( std::back_inserter( command ), " -o \"{}\"", output.string() );
-        if ( verbose ) std::println( stderr, "{}", command );
-        return std::system( command.c_str() ) == 0;
+
+        if ( linker.stem() == "lld-link" )
+            std::format_to( std::back_inserter( command ), " \"/out:{}\" /nologo /defaultlib:libcmt /defaultlib:oldnames",
+                            output.string() );
+        else
+            std::format_to( std::back_inserter( command ), " -o \"{}\"", output.string() );
+
+        if ( verbose ) std::println( stderr, "linking with {}\n{}", linker.stem().string(), command );
+        return std::system( std::format( "\"{}\"", command ).c_str() ) == 0;
     }
 
     class TempDir
