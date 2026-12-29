@@ -33,6 +33,7 @@ export namespace taihu::codegen
         [[nodiscard]] int                                run() const;
 
     private:
+        std::string          m_symbol;
         xiao::jit::JITModule m_module;
         int ( *m_main )() {};
     };
@@ -43,26 +44,76 @@ namespace taihu::codegen
     using namespace xiao::ir;
     using namespace xiao::object;
 
+    using xiao::module::Linkage;
+    using xiao::module::Module;
+
+    [[nodiscard]] Type ir_type( const ast::ASTCtx& ctx, const ast::QualType type )
+    {
+        switch ( ctx.get_type_size( type ) )
+        {
+            case 0: return Type::unit;
+            case 8: return Type::i8;
+            case 16: return Type::i16;
+            case 32: return Type::i32;
+            default: return Type::i64;
+        }
+    }
+
+    [[nodiscard]] xiao::module::Signature signature( const ast::ASTCtx& ctx, const ast::Prototype& prototype )
+    {
+        xiao::module::Signature signature { .ret = ir_type( ctx, prototype.result ) };
+        for ( const auto param : prototype.params ) signature.params.emplace_back( ir_type( ctx, param ) );
+        return signature;
+    }
+
+    [[nodiscard]] std::expected< xiao::module::FuncId, std::string > declare( Module& module, const ast::ASTCtx& ctx,
+                                                                              const ast::Prototype& prototype, const Linkage linkage )
+    {
+        const auto id = module.declare_function( prototype.name->text, linkage, signature( ctx, prototype ) );
+        if ( !id ) return std::unexpected( std::format( "`{}` has a different type in another file", prototype.name->text ) );
+        return *id;
+    }
+
     class FunctionLowering
     {
     public:
-        FunctionLowering( const ast::ASTCtx& ctx, IRBuilder& ir ) : m_ctx { ctx }, m_ir { ir }, m_builder { ir } { }
-
-        void function( const ast::FunctionDecl& function )
+        FunctionLowering( const ast::ASTCtx& ctx, Module& module, IRBuilder& ir ) :
+            m_ctx { ctx },
+            m_module { module },
+            m_ir { ir },
+            m_builder { ir }
         {
-            m_builder.switch_to_block( m_builder.add_block() );
+        }
+
+        [[nodiscard]] std::expected< void, std::string > function( const ast::FunctionDecl& function )
+        {
+            const auto& [ name, range, result, params ] = *function.prototype;
+
+            const auto types = params
+                             | std::views::transform(
+                                   [ & ]( const ast::QualType param )
+                                   {
+                                       return type( param );
+                                   } )
+                             | std::ranges::to< std::vector >();
+            m_builder.switch_to_block( m_builder.add_block( types ) );
 
             for ( const auto* local : function.locals )
             {
                 const auto var = m_builder.declare_var( type( local->type ) );
-                m_builder.def_var( var, m_ir.iconst( type( local->type ), 0 ) );
+                const auto i   = local->index;
+                m_builder.def_var( var, i < types.size() ? m_ir.param( static_cast< std::uint16_t >( i ) )
+                                                         : m_ir.iconst( type( local->type ), 0 ) );
                 m_locals.push_back( var );
             }
 
             block( function.body );
-            if ( !m_closed ) m_ir.ret( m_ir.i32const( 0 ) );
+            if ( !m_closed && result->is_void_type() ) m_ir.ret();
+            else if ( !m_closed )
+                m_ir.ret( m_ir.iconst( type( result ), 0 ) );
 
             m_builder.seal_all_blocks();
+            return m_status;
         }
 
     private:
@@ -74,12 +125,15 @@ namespace taihu::codegen
             Target exit;
         };
 
-        const ast::ASTCtx&                      m_ctx;
-        IRBuilder&                              m_ir;
-        xiao::frontend::FunctionBuilder         m_builder;
-        std::vector< xiao::frontend::Variable > m_locals;
-        LoopTargets*                            m_loop {};
-        bool                                    m_closed {};
+        const ast::ASTCtx&                                   m_ctx;
+        Module&                                              m_module;
+        IRBuilder&                                           m_ir;
+        xiao::frontend::FunctionBuilder                      m_builder;
+        std::vector< xiao::frontend::Variable >              m_locals;
+        std::unordered_map< const ast::Prototype*, FuncRef > m_callees;
+        std::expected< void, std::string >                   m_status;
+        LoopTargets*                                         m_loop {};
+        bool                                                 m_closed {};
 
         void block( const std::span< const ast::Stmt* const > body )
         {
@@ -175,7 +229,9 @@ namespace taihu::codegen
         {
             if ( const auto* ret = ast::dyn_cast< ast::ReturnStmt >( stmt ) )
             {
-                m_ir.ret( expr( ret->get_value() ) );
+                if ( ret->get_value() ) m_ir.ret( expr( ret->get_value() ) );
+                else
+                    m_ir.ret();
                 m_closed = true;
             }
             else if ( const auto* branch = ast::dyn_cast< ast::IfStmt >( stmt ) )
@@ -195,15 +251,7 @@ namespace taihu::codegen
         }
 
         [[nodiscard]] Type type( const ast::QualType type ) const
-        {
-            switch ( m_ctx.get_type_size( type ) )
-            {
-                case 8: return Type::i8;
-                case 16: return Type::i16;
-                case 32: return Type::i32;
-                default: return Type::i64;
-            }
-        }
+        { return ir_type( m_ctx, type ); }
 
         ValueRef expr( const ast::Expr* expr )
         {
@@ -214,6 +262,7 @@ namespace taihu::codegen
             if ( const auto* ref = ast::dyn_cast< ast::DeclRefExpr >( expr ) )
                 return m_builder.use_var( m_locals[ ref->get_decl()->index ] );
             if ( const auto* assign = ast::dyn_cast< ast::AssignExpr >( expr ) ) return this->assign( assign );
+            if ( const auto* call = ast::dyn_cast< ast::CallExpr >( expr ) ) return this->call( call );
             if ( const auto* op = ast::dyn_cast< ast::UnaryOperator >( expr ) ) return unary( op );
             if ( const auto* op = ast::dyn_cast< ast::BinaryOperator >( expr ) ) return binary( op );
 
@@ -239,8 +288,29 @@ namespace taihu::codegen
             return assign->gives_old_value() ? old : value;
         }
 
+        ValueRef call( const ast::CallExpr* call )
+        {
+            std::vector< ValueRef > args;
+            for ( const auto* arg : call->get_args() ) args.push_back( expr( arg ) );
+
+            const auto* callee = call->get_callee();
+            auto        found  = m_callees.find( callee );
+            if ( found == m_callees.end() )
+            {
+                const auto id = declare( m_module, m_ctx, *callee, Linkage::Import );
+                if ( !id )
+                {
+                    m_status = std::unexpected( id.error() );
+                    return callee->result->is_void_type() ? ValueRef {} : m_ir.iconst( type( callee->result ), 0 );
+                }
+                found = m_callees.emplace( callee, m_module.declare_func_in_func( *id, m_ir ) ).first;
+            }
+            return m_ir.call( found->second, args );
+        }
+
         [[nodiscard]] ValueRef convert( const ValueRef value, const ast::QualType from, const ast::QualType to ) const
         {
+            if ( to->is_void_type() ) return {};
             if ( to.get_type_ptr() == m_ctx.bool_ty.get_type_ptr() ) return m_ir.icmp_imm( ICmpCC::ne, value, 0 );
 
             const auto before = m_ctx.get_type_size( from );
@@ -261,7 +331,8 @@ namespace taihu::codegen
         {
             const auto yes_block = m_builder.add_block();
             const auto no_block  = m_builder.add_block();
-            const auto end       = m_builder.add_block( { &result, 1 } );
+            const auto count     = result == Type::unit ? 0uz : 1uz;
+            const auto end       = m_builder.add_block( { &result, count } );
 
             m_builder.brif( is_true( condition ), yes_block, {}, no_block, {} );
             m_builder.seal_block( yes_block );
@@ -269,15 +340,15 @@ namespace taihu::codegen
 
             m_builder.switch_to_block( yes_block );
             const auto yes_value = yes();
-            m_builder.br( end, { &yes_value, 1 } );
+            m_builder.br( end, { &yes_value, count } );
 
             m_builder.switch_to_block( no_block );
             const auto no_value = no();
-            m_builder.br( end, { &no_value, 1 } );
+            m_builder.br( end, { &no_value, count } );
             m_builder.seal_block( end );
 
             m_builder.switch_to_block( end );
-            return m_ir.block_param( end, 0 );
+            return count ? m_ir.block_param( end, 0 ) : ValueRef {};
         }
 
         ValueRef unary( const ast::UnaryOperator* op )
@@ -344,13 +415,24 @@ namespace taihu::codegen
         }
     };
 
-    IRFunction& lower( const ast::ASTCtx& ctx, IRModule& ir, const ast::FunctionDecl& function )
+    [[nodiscard]] std::expected< void, std::string > declare_all( Module& module, const ast::ASTCtx& ctx,
+                                                                  const std::span< const ast::FunctionDecl > functions )
     {
-        auto& fn = *ir.get( ir.declare( function.name->text, Type::i32 ) );
+        for ( const auto& function : functions )
+            if ( const auto id = declare( module, ctx, *function.prototype, Linkage::Export ); !id ) return std::unexpected( id.error() );
+        return {};
+    }
 
-        IRBuilder builder { fn };
-        FunctionLowering { ctx, builder }.function( function );
+    [[nodiscard]] std::expected< IRFunction*, std::string > lower( const ast::ASTCtx& ctx, Module& module, IRModule& ir,
+                                                                   const ast::FunctionDecl& function )
+    {
+        const auto [ params, ret, cc, variadic ] = signature( ctx, *function.prototype );
+        auto* fn                                 = ir.get( ir.declare( function.name->text, ret, params ) );
+
+        IRBuilder  builder { *fn };
+        const auto lowered = FunctionLowering { ctx, module, builder }.function( function );
         builder.finalise();
+        if ( !lowered ) return std::unexpected( lowered.error() );
         return fn;
     }
 
@@ -359,27 +441,41 @@ namespace taihu::codegen
 
     std::string dump_ir( const ast::ASTCtx& ctx, const std::span< const ast::FunctionDecl > functions, const OptLevel level )
     {
+        ObjectModule object {
+            ObjectBuilder { xiao::isa::lookup_host( flags( level ) ), "dump" }
+        };
+        if ( const auto declared = declare_all( object, ctx, functions ); !declared ) return declared.error();
+
         IRModule ir;
-        for ( const auto& function : functions ) ( void ) xiao::opt::optimise( lower( ctx, ir, function ), flags( level ) );
+        for ( const auto& function : functions )
+        {
+            const auto fn = lower( ctx, object, ir, function );
+            if ( !fn ) return fn.error();
+            ( void ) xiao::opt::optimise( **fn, flags( level ) );
+        }
 
         std::string out;
-        ir.fmt( std::back_inserter( out ) );
+        ir.fmt( std::back_inserter( out ),
+                [ & ]( const ExternalName name )
+                {
+                    return object.declarations().get( xiao::module::FuncId { name.index } ).name;
+                } );
         return out;
     }
 
-    std::expected< void, std::string > define( xiao::module::Module& module, const ast::ASTCtx& ctx,
+    std::expected< void, std::string > define( Module& module, const ast::ASTCtx& ctx,
                                                const std::span< const ast::FunctionDecl > functions )
     {
-        IRModule                      ir;
-        const xiao::module::Signature signature { .ret = Type::i32 };
+        if ( auto declared = declare_all( module, ctx, functions ); !declared ) return declared;
 
+        IRModule ir;
         for ( const auto& function : functions )
         {
-            const auto id = module.declare_function( function.name->text, xiao::module::Linkage::Export, signature );
-            if ( !id ) return std::unexpected( std::format( "cannot declare `{}`", function.name->text ) );
+            const auto fn = lower( ctx, module, ir, function );
+            if ( !fn ) return std::unexpected( fn.error() );
 
-            auto& fn = lower( ctx, ir, function );
-            if ( xiao::codegen::Context context { fn }; !module.define_function( *id, context ) )
+            const auto id = declare( module, ctx, *function.prototype, Linkage::Export );
+            if ( xiao::codegen::Context context { **fn }; !module.define_function( *id, context ) )
             {
                 auto message = std::format( "cannot define `{}`", function.name->text );
                 if ( context.error() )
@@ -405,7 +501,15 @@ namespace taihu::codegen
         return {};
     }
 
-    Jit::Jit( const OptLevel level ) : m_module { xiao::jit::JITBuilder { xiao::isa::lookup_host( flags( level ) ) } } { }
+    Jit::Jit( const OptLevel level ) :
+        m_module { std::move( xiao::jit::JITBuilder { xiao::isa::lookup_host( flags( level ) ) }.symbol_lookup_fn(
+            [ this ]( const std::string_view name ) -> const void*
+            {
+                m_symbol = name;
+                return nullptr;
+            } ) ) }
+    {
+    }
 
     std::expected< void, std::string > Jit::add( const ast::ASTCtx& ctx, const std::span< const ast::FunctionDecl > functions )
     { return define( m_module, ctx, functions ); }
@@ -414,7 +518,10 @@ namespace taihu::codegen
     {
         const auto main = m_module.declarations().get_name( "main" );
         if ( !main ) return std::unexpected( "the program has no `main` function" );
-        if ( !m_module.finalise_definitions() ) return std::unexpected( "cannot load the program into memory" );
+        if ( const auto loaded = m_module.finalise_definitions(); !loaded )
+            return std::unexpected( loaded.error() == xiao::module::ModuleError::SymbolNotFound
+                                        ? std::format( "`{}` is called but not defined", m_symbol )
+                                        : "cannot load the program into memory" );
 
         m_main = m_module.get_finalised_function< int() >( std::get< xiao::module::FuncId >( *main ) );
         return {};

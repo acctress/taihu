@@ -26,7 +26,9 @@ namespace taihu::ast
         void function( const FunctionDecl& function )
         {
             m_painter.paint_into( m_out, "FunctionDecl", kind_style );
-            std::format_to( std::back_inserter( m_out ), " {}\n", function.name->text );
+            std::format_to( std::back_inserter( m_out ), " {} ", function.name->text );
+            m_painter.paint_into( m_out, std::format( "'{}'", function.prototype->as_string() ), type_style );
+            m_out += '\n';
             block( function.body, "" );
         }
 
@@ -89,6 +91,11 @@ namespace taihu::ast
                 this->stmt( assign->get_target(), below, false );
                 this->stmt( assign->get_value(), below, true );
             }
+            else if ( const auto* call = dyn_cast< CallExpr >( stmt ) )
+            {
+                typed( "CallExpr", call, std::format( " {}", call->get_callee()->name->text ) );
+                for ( const auto* arg : call->get_args() ) this->stmt( arg, below, arg == call->get_args().back() );
+            }
             else if ( const auto* decl = dyn_cast< DeclStmt >( stmt ) )
             {
                 head( "DeclStmt", stmt );
@@ -135,7 +142,7 @@ namespace taihu::ast
             {
                 head( "ReturnStmt", stmt );
                 m_out += '\n';
-                this->stmt( ret->get_value(), below, true );
+                if ( ret->get_value() ) this->stmt( ret->get_value(), below, true );
             }
         }
 
