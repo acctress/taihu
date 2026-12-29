@@ -171,16 +171,73 @@ TEST_CASE( "a mistake in a loop or an if is reported once", "[parse]" )
     }
 }
 
+TEST_CASE( "a prototype and its definition are one function", "[parse]" )
+{
+    const Parsed parsed { "int f(char, const int n); int g(void) { return f(1, 2); } int f(const char c, int) { return c; }" };
+    REQUIRE( parsed.diags.all().empty() );
+    REQUIRE( parsed.functions.size() == 2 );
+
+    const auto* ret  = taihu::ast::cast< taihu::ast::ReturnStmt >( parsed.functions[ 0 ].body[ 0 ] );
+    const auto* call = taihu::ast::cast< taihu::ast::CallExpr >( ret->get_value() );
+    CHECK( call->get_callee() == parsed.functions[ 1 ].prototype );
+    CHECK( call->get_callee()->as_string() == "int (char, int)" );
+    CHECK( call->get_args()[ 0 ]->get_type().as_string() == "char" );
+}
+
+TEST_CASE( "a mistake with a function is reported once", "[parse]" )
+{
+    using Case = std::pair< std::string_view, DiagnosticId >;
+    for ( const auto& [ text, id ] : {
+              Case {                                          "f(void) { }",            DiagnosticId::expected_type},
+              Case {                                         "int f(x) { }",            DiagnosticId::expected_type},
+              Case {                                      "int f(int,) { }",            DiagnosticId::expected_type},
+              Case {                                 "int f(int a, int a);",         DiagnosticId::already_declared},
+              Case {                              "int f(int a) { int a; }",         DiagnosticId::already_declared},
+              Case {                                       "int f(void a);",            DiagnosticId::void_variable},
+              Case {                                    "int f(int, void);",            DiagnosticId::void_variable},
+              Case {                                   "int f(const void);",            DiagnosticId::void_variable},
+              Case {                             "void f(void) { void x; }",            DiagnosticId::void_variable},
+              Case {                             "int f(int); int f(long);",        DiagnosticId::conflicting_types},
+              Case {                             "int f(int); void f(int);",        DiagnosticId::conflicting_types},
+              Case {  "int f(void) { return 1; } int f(void) { return 2; }",          DiagnosticId::already_defined},
+              Case {"int f(void) { return g(); } int g(void) { return 1; }",    DiagnosticId::undeclared_identifier},
+              Case {                        "int f(int f) { return f(1); }",           DiagnosticId::not_a_function},
+              Case {                         "int f(int a) { return f(); }",     DiagnosticId::wrong_argument_count},
+              Case {                         "int f(void) { return f(1); }",     DiagnosticId::wrong_argument_count},
+              Case {                            "int f(void) { return f; }",      DiagnosticId::unsupported_literal},
+              Case {                           "void f(void) { return 1; }",             DiagnosticId::wrong_return},
+              Case {                              "int f(void) { return; }",             DiagnosticId::wrong_return},
+              Case {                        "void f(void) { int x = f(); }",                 DiagnosticId::no_value},
+              Case {                     "void f(void) { int x; x = f(); }",                 DiagnosticId::no_value},
+              Case {                    "void f(void) { int x; x += f(); }",                 DiagnosticId::no_value},
+              Case {                            "void f(void) { 1 + f(); }",                 DiagnosticId::no_value},
+              Case {                               "void f(void) { !f(); }",                 DiagnosticId::no_value},
+              Case {                              "void f(void) { f()++; }",                 DiagnosticId::no_value},
+              Case {                          "void f(void) { (int) f(); }",                 DiagnosticId::no_value},
+              Case {                        "void f(void) { f() ? 1 : 2; }",                 DiagnosticId::no_value},
+              Case {                          "void f(void) { if (f()) ; }",                 DiagnosticId::no_value},
+              Case {                      "void f(void) { for (; f();) ; }",                 DiagnosticId::no_value},
+              Case {                 "int f(int a) { return f((void) a); }",                 DiagnosticId::no_value},
+              Case {                        "void f(void) { 1 ? f() : 2; }", DiagnosticId::incompatible_conditional}
+    } )
+    {
+        CAPTURE( text );
+        const Parsed parsed { text };
+        CHECK( parsed.reported( id ) == 1 );
+        CHECK( parsed.diags.all().size() == 1 );
+    }
+}
+
 TEST_CASE( "a syntax error is reported once", "[parse]" )
 {
     using Case = std::pair< std::string_view, DiagnosticId >;
     for ( const auto& [ text, id ] : {
-              Case {                                 "main(void) { }",      DiagnosticId::expected_token},
+              Case {                                 "main(void) { }",       DiagnosticId::expected_type},
                Case {                                "int 1(void) { }",       DiagnosticId::expected_name},
-              Case {                              "int int(void) { }",       DiagnosticId::expected_name},
+              Case {                              "int int(void) { }",        DiagnosticId::invalid_type},
                Case {                             "int main void) { }",      DiagnosticId::expected_token},
               Case {                    "int main(void) { return 1 }",      DiagnosticId::expected_token},
-              Case {                     "int main(void) { return; }", DiagnosticId::expected_expression},
+              Case {                     "int main(void) { return; }",        DiagnosticId::wrong_return},
               Case {                     "int main(void) { return 1;",      DiagnosticId::expected_token},
               Case {                  "int main(void) { return 08; }",       DiagnosticId::invalid_digit},
               Case {                 "int main(void) { return 1.5; }", DiagnosticId::unsupported_literal},

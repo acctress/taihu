@@ -20,6 +20,7 @@ export namespace taihu::ast
             array_subscript_expr,
             decl_ref_expr,
             assign_expr,
+            call_expr,
             explicit_cast_expr,
             implicit_cast_expr,
             return_stmt,

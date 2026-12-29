@@ -266,6 +266,30 @@ export namespace taihu::ast
         bool               m_gives_old_val {};
     };
 
+    class CallExpr : public Expr
+    {
+    public:
+        CallExpr( const support::SourceRange range, const Prototype* callee, const std::span< const Expr* const > args ) noexcept :
+            Expr { StmtClass::call_expr, range, callee->result },
+            m_callee { callee },
+            m_args { args }
+        {
+        }
+
+        [[nodiscard]] const Prototype* get_callee() const noexcept
+        { return m_callee; }
+
+        [[nodiscard]] std::span< const Expr* const > get_args() const noexcept
+        { return m_args; }
+
+        static bool classof( const Stmt* stmt ) noexcept
+        { return stmt->get_stmt_class() == StmtClass::call_expr; }
+
+    private:
+        const Prototype*               m_callee { nullptr };
+        std::span< const Expr* const > m_args;
+    };
+
     class ReturnStmt : public Stmt
     {
     public:

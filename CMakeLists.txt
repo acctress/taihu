@@ -104,12 +104,12 @@ if (TAIHU_TESTS)
     set(TAIHU_BROKEN_C "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/broken.c")
     set(TAIHU_NL "\r?\n")
     string(CONCAT TAIHU_AST
-            "^FunctionDecl first${TAIHU_NL}"
+            "^FunctionDecl first 'int [(]void[)]'${TAIHU_NL}"
             "[|]-ReturnStmt <3:5>${TAIHU_NL}"
             "[|] `-IntegerLiteral <3:12> 'int' 1${TAIHU_NL}"
             "`-ReturnStmt <4:5>${TAIHU_NL}"
             "  `-IntegerLiteral <4:12> 'int' 2${TAIHU_NL}"
-            "FunctionDecl main${TAIHU_NL}"
+            "FunctionDecl main 'int [(]void[)]'${TAIHU_NL}"
             "`-ReturnStmt <9:5>${TAIHU_NL}"
             "  `-IntegerLiteral <9:12> 'int' 42${TAIHU_NL}$")
     taihu_cli_test(dump_ast "${TAIHU_AST}" --dump-ast "${TAIHU_RETURNS_C}")
@@ -126,6 +126,9 @@ if (TAIHU_TESTS)
     set_tests_properties(cli.run_without_linker PROPERTIES ENVIRONMENT "PATH=")
     taihu_cli_test(run_help "Usage: taihu run \\[options\\] <files>\\.\\.\\." run --help)
     taihu_cli_test(run_no_main "the program has no `main` function" run "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/no_main.c")
+    set(TAIHU_CALLS_C "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/calls.c")
+    taihu_cli_test(run_two_files "^1${TAIHU_NL}$" run "${TAIHU_CALLS_C}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/no_main.c")
+    taihu_cli_test(run_not_defined "`helper` is called but not defined" run "${TAIHU_CALLS_C}")
     taihu_cli_test(run_defined_twice "cannot define `first`" run "${TAIHU_RETURNS_C}" "${TAIHU_RETURNS_C}")
     taihu_cli_test(verbose_failure "E0300.*Build Summary: 0/3 steps succeeded. 1 failed${TAIHU_NL}link broken.exe transitive failure${TAIHU_NL}[+]- compile [^\n]*broken.c transitive failure${TAIHU_NL}   [+]- parse failure "
             --verbose "${TAIHU_BROKEN_C}" -o broken.exe)

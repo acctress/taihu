@@ -158,11 +158,49 @@ TEST_CASE( "a function that returns inside a loop or both branches", "[run]" )
     CHECK( program.jit_exit_code == 42 );
 }
 
+TEST_CASE( "functions", "[run]" )
+{
+    const auto* level = GENERATE( "-O0", "-O1" );
+    CAPTURE( level );
+    const Program program { R"(
+        int putchar(int c);
+        int fib(int);
+        bool is_odd(unsigned n);
+        bool is_even(unsigned n) { return n == 0 ? true : is_odd(n - 1); }
+        bool is_odd(unsigned n) { return n == 0 ? false : is_even(n - 1); }
+        void print(int n) { if (n >= 10) print(n / 10); putchar('0' + n % 10); }
+        void nothing(void) { return; }
+        int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+        unsigned char low(unsigned char c) { c++; return c; }
+        long long mix(char a, short b, int c, long long d, bool e, unsigned char f, int, long long h)
+        { return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000 + h * 1000000; }
+        int main(void)
+        {
+            if (fib(15) != 610) return 1;
+            if (!is_even(10) || is_even(7)) return 2;
+            if (low(255) != 0 || low(256 + 7) != 8) return 3;
+            if (mix(1, 2, 3, 4, 50, 6, 99, 7) != 7614321) return 4;
+            if (mix(-1, -1, -1, -1, 0, 0, 0, -1) != -1001111) return 5;
+            int x = 1;
+            { int fib = 20; x = fib; }
+            (void) x, nothing();
+            x ? nothing() : (void) 0;
+            print(fib(x));
+            return x == 20 ? 0 : 6;
+        })",
+                            level };
+    CAPTURE( program.output );
+    CHECK( program.compiled == 0 );
+    CHECK( program.exit_code == 0 );
+    CHECK( program.jit_exit_code == 0 );
+    CHECK( program.output == "6765" );
+}
+
 TEST_CASE( "a function defined twice is an error", "[run]" )
 {
     const Program program { "int main(void) { return 1; } int main(void) { return 2; }" };
     CHECK( program.compiled == 1 );
-    CHECK( program.output.contains( "E0400" ) );
+    CHECK( program.output.contains( "E0320" ) );
 }
 
 TEST_CASE( "a program that does not parse is not linked", "[run]" )
