@@ -104,6 +104,60 @@ TEST_CASE( "local variables", "[run]" )
     CHECK( program.jit_exit_code == 0 );
 }
 
+TEST_CASE( "if and loops", "[run]" )
+{
+    const auto* level = GENERATE( "-O0", "-O1" );
+    CAPTURE( level );
+    const Program program { R"(
+        int main(void)
+        {
+            int failed = 0;
+            { int s = 0; for (int i = 1; i <= 10; i++) { if (i == 5) continue; s += i; } failed = failed ? failed : s == 50 ? 0 : 1; }
+            { int i = 0; while (i < 7) i++; failed = failed ? failed : i == 7 ? 0 : 2; }
+            { int i = 0; do i++; while (0); failed = failed ? failed : i == 1 ? 0 : 3; }
+            { int i = 0; do { if (++i < 4) continue; break; } while (true); failed = failed ? failed : i == 4 ? 0 : 4; }
+            { int i = 0; for (;;) if (i++ == 9) break; failed = failed ? failed : i == 10 ? 0 : 5; }
+            { int i = 1; for (int i = 5; i; i--) { int i = 9; i++; } failed = failed ? failed : i == 1 ? 0 : 6; }
+            { int i, j; for (i = 0, j = 10; i < j; i++, j--) ; failed = failed ? failed : i == 5 && j == 5 ? 0 : 7; }
+            { int x = 3; if (x == 1) x = 10; else if (x == 3) x = 30; else x = 50; failed = failed ? failed : x == 30 ? 0 : 8; }
+            { int x = 0; if (0) if (1) x = 1; else x = 2; failed = failed ? failed : x == 0 ? 0 : 9; }
+            { int n = 0; for (int i = 0; i < 4; i++) { for (int j = 0; j < 4; j++) { if (j == 2) break; n++; } n += 10; }
+              failed = failed ? failed : n == 48 ? 0 : 10; }
+            { int x = (1, 2, 3); failed = failed ? failed : x == 3 ? 0 : 11; }
+            { int i = 0; while (1) { i++; if (i < 3) continue; else break; i = 100; } failed = failed ? failed : i == 3 ? 0 : 12; }
+            {
+                int count = 0;
+                for (int n = 2; n < 100; n++)
+                {
+                    bool prime = true;
+                    for (int d = 2; d * d <= n; d++)
+                        if (n % d == 0) { prime = false; break; }
+                    if (prime) count++;
+                }
+                failed = failed ? failed : count == 25 ? 0 : 13;
+            }
+            return failed;
+        })",
+                            level };
+    CAPTURE( program.output );
+    CHECK( program.compiled == 0 );
+    CHECK( program.exit_code == 0 );
+    CHECK( program.jit_exit_code == 0 );
+}
+
+TEST_CASE( "a function that returns inside a loop or both branches", "[run]" )
+{
+    const auto* text = GENERATE( "for (;;) { for (;;) return 42; }", "if (1) return 42; else return 1;",
+                                 "do return 42; while (1); return 1;", "while (1) { if (1) { return 42; } else { continue; } }" );
+    CAPTURE( text );
+
+    const Program program { std::format( "int main(void) {{ {} }}", text ) };
+    CAPTURE( program.output );
+    CHECK( program.compiled == 0 );
+    CHECK( program.exit_code == 42 );
+    CHECK( program.jit_exit_code == 42 );
+}
+
 TEST_CASE( "a function defined twice is an error", "[run]" )
 {
     const Program program { "int main(void) { return 1; } int main(void) { return 2; }" };

@@ -48,6 +48,12 @@ namespace taihu::ast
             m_out            += indent + ( last ? "`-" : "|-" );
             const auto below  = indent + ( last ? "  " : "| " );
 
+            if ( !stmt )
+            {
+                m_out += "(none)\n";
+                return;
+            }
+
             if ( const auto* literal = dyn_cast< IntegerLiteral >( stmt ) )
                 typed( "IntegerLiteral", literal,
                        literal->get_type()->is_signed_int_type() ? std::format( " {}", static_cast< std::int64_t >( literal->get_value() ) )
@@ -100,6 +106,29 @@ namespace taihu::ast
             else if ( isa< NullStmt >( stmt ) )
             {
                 head( "NullStmt", stmt );
+                m_out += '\n';
+            }
+            else if ( const auto* branch = dyn_cast< IfStmt >( stmt ) )
+            {
+                head( "IfStmt", stmt );
+                m_out += '\n';
+                this->stmt( branch->get_condition(), below, false );
+                this->stmt( branch->get_yes(), below, !branch->get_no() );
+                if ( branch->get_no() ) this->stmt( branch->get_no(), below, true );
+            }
+            else if ( const auto* loop = dyn_cast< LoopStmt >( stmt ) )
+            {
+                const auto& [ init, condition, step, body ] = loop->get_parts();
+                head( support::enum_name( loop->get_kind() ), stmt );
+                m_out += '\n';
+                if ( loop->get_kind() == Loop::for_loop ) this->stmt( init, below, false );
+                this->stmt( condition, below, false );
+                if ( loop->get_kind() == Loop::for_loop ) this->stmt( step, below, false );
+                this->stmt( body, below, true );
+            }
+            else if ( const auto* jump = dyn_cast< JumpStmt >( stmt ) )
+            {
+                head( support::enum_name( jump->get_kind() ), stmt );
                 m_out += '\n';
             }
             else if ( const auto* ret = dyn_cast< ReturnStmt >( stmt ) )

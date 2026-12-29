@@ -60,26 +60,115 @@ namespace taihu::codegen
             }
 
             block( function.body );
-            if ( !m_returned ) m_ir.ret( m_ir.i32const( 0 ) );
+            if ( !m_closed ) m_ir.ret( m_ir.i32const( 0 ) );
 
             m_builder.seal_all_blocks();
         }
 
     private:
-        const ast::ASTCtx&              m_ctx;
-        IRBuilder&                      m_ir;
-        xiao::frontend::FunctionBuilder m_builder;
+        using Target = std::optional< BlockRef >;
 
+        struct LoopTargets
+        {
+            Target next;
+            Target exit;
+        };
+
+        const ast::ASTCtx&                      m_ctx;
+        IRBuilder&                              m_ir;
+        xiao::frontend::FunctionBuilder         m_builder;
         std::vector< xiao::frontend::Variable > m_locals;
-        bool                                    m_returned {};
+        LoopTargets*                            m_loop {};
+        bool                                    m_closed {};
 
         void block( const std::span< const ast::Stmt* const > body )
         {
             for ( const auto* stmt : body )
             {
-                if ( m_returned ) return;
+                if ( m_closed ) return;
                 this->stmt( stmt );
             }
+        }
+
+        BlockRef reach( Target& target )
+        {
+            if ( !target ) target = m_builder.add_block();
+            return *target;
+        }
+
+        void jump( Target& target )
+        {
+            if ( m_closed ) return;
+            m_builder.br( reach( target ) );
+            m_closed = true;
+        }
+
+        void land( const Target& target )
+        {
+            if ( !target ) return;
+            m_builder.seal_block( *target );
+            m_builder.switch_to_block( *target );
+            m_closed = false;
+        }
+
+        void branch( const ast::IfStmt* branch )
+        {
+            Target yes;
+            Target no;
+            Target end;
+
+            auto& otherwise = branch->get_no() ? no : end;
+            m_builder.brif( is_true( branch->get_condition() ), reach( yes ), {}, reach( otherwise ), {} );
+
+            land( yes );
+            stmt( branch->get_yes() );
+            jump( end );
+
+            if ( branch->get_no() )
+            {
+                land( no );
+                stmt( branch->get_no() );
+                jump( end );
+            }
+            land( end );
+        }
+
+        void loop( const ast::LoopStmt* loop )
+        {
+            const auto& [ init, condition, step, body ] = loop->get_parts();
+            const bool tests_last                       = loop->get_kind() == ast::Loop::do_loop;
+
+            if ( init ) stmt( init );
+
+            const auto  head = m_builder.add_block();
+            LoopTargets targets;
+            m_builder.br( head );
+            m_builder.switch_to_block( head );
+
+            if ( condition && !tests_last )
+            {
+                Target inside;
+                m_builder.brif( is_true( condition ), reach( inside ), {}, reach( targets.exit ), {} );
+                land( inside );
+            }
+
+            auto* const outer = std::exchange( m_loop, &targets );
+            stmt( body );
+            m_loop = outer;
+
+            jump( targets.next );
+            land( targets.next );
+            if ( !m_closed )
+            {
+                if ( step ) ( void ) expr( step );
+                if ( tests_last ) m_builder.brif( is_true( condition ), head, {}, reach( targets.exit ), {} );
+                else
+                    m_builder.br( head );
+                m_closed = true;
+            }
+
+            m_builder.seal_block( head );
+            land( targets.exit );
         }
 
         void stmt( const ast::Stmt* stmt )
@@ -87,8 +176,14 @@ namespace taihu::codegen
             if ( const auto* ret = ast::dyn_cast< ast::ReturnStmt >( stmt ) )
             {
                 m_ir.ret( expr( ret->get_value() ) );
-                m_returned = true;
+                m_closed = true;
             }
+            else if ( const auto* branch = ast::dyn_cast< ast::IfStmt >( stmt ) )
+                this->branch( branch );
+            else if ( const auto* loop = ast::dyn_cast< ast::LoopStmt >( stmt ) )
+                this->loop( loop );
+            else if ( const auto* jump = ast::dyn_cast< ast::JumpStmt >( stmt ) )
+                this->jump( jump->get_kind() == ast::Jump::break_jump ? m_loop->exit : m_loop->next );
             else if ( const auto* compound = ast::dyn_cast< ast::CompoundStmt >( stmt ) )
                 block( compound->get_body() );
             else if ( const auto* decl = ast::dyn_cast< ast::DeclStmt >( stmt ) )
@@ -243,6 +338,7 @@ namespace taihu::codegen
                 case bit_and: return m_ir.band( a, b );
                 case bit_xor: return m_ir.bxor( a, b );
                 case bit_or: return m_ir.bor( a, b );
+                case comma: return b;
                 default: std::unreachable();
             }
         }

@@ -36,6 +36,22 @@ export namespace taihu::ast
         bit_or,
         logical_and,
         logical_or,
+        comma,
+        count
+    };
+
+    enum class Loop : std::uint8_t
+    {
+        while_loop,
+        do_loop,
+        for_loop,
+        count
+    };
+
+    enum class Jump : std::uint8_t
+    {
+        break_jump,
+        continue_jump,
         count
     };
 
@@ -243,6 +259,7 @@ export namespace taihu::ast
 
         static bool classof( const Stmt* stmt ) noexcept
         { return stmt->get_stmt_class() == StmtClass::assign_expr; }
+
     private:
         const DeclRefExpr* m_target { nullptr };
         const Expr*        m_value { nullptr };
@@ -319,6 +336,82 @@ export namespace taihu::ast
         static bool classof( const Stmt* stmt ) noexcept
         { return stmt->get_stmt_class() == StmtClass::null_stmt; }
     };
+
+    class IfStmt : public Stmt
+    {
+    public:
+        IfStmt( const support::SourceRange range, const Expr* condition, const Stmt* yes, const Stmt* no ) noexcept :
+            Stmt { StmtClass::if_stmt, range },
+            m_condition { condition },
+            m_yes { yes },
+            m_no { no }
+        {
+        }
+
+        [[nodiscard]] const Expr* get_condition() const noexcept
+        { return m_condition; }
+
+        [[nodiscard]] const Stmt* get_yes() const noexcept
+        { return m_yes; }
+
+        [[nodiscard]] const Stmt* get_no() const noexcept
+        { return m_no; }
+
+        static bool classof( const Stmt* stmt ) noexcept
+        { return stmt->get_stmt_class() == StmtClass::if_stmt; }
+
+    private:
+        const Expr* m_condition { nullptr };
+        const Stmt* m_yes { nullptr };
+        const Stmt* m_no { nullptr };
+    };
+
+    struct LoopParts
+    {
+        const Stmt* init {};
+        const Expr* condition {};
+        const Expr* step {};
+        const Stmt* body {};
+    };
+
+    class LoopStmt : public Stmt
+    {
+    public:
+        LoopStmt( const support::SourceRange range, const Loop kind, const LoopParts& parts ) noexcept :
+            Stmt { StmtClass::loop_stmt, range },
+            m_kind { kind },
+            m_parts { parts }
+        {
+        }
+
+        [[nodiscard]] Loop get_kind() const noexcept
+        { return m_kind; }
+
+        [[nodiscard]] const LoopParts& get_parts() const noexcept
+        { return m_parts; }
+
+        static bool classof( const Stmt* stmt ) noexcept
+        { return stmt->get_stmt_class() == StmtClass::loop_stmt; }
+
+    private:
+        Loop      m_kind {};
+        LoopParts m_parts;
+    };
+
+    class JumpStmt : public Stmt
+    {
+    public:
+        JumpStmt( const support::SourceRange range, const Jump kind ) noexcept : Stmt { StmtClass::jump_stmt, range }, m_kind { kind } { }
+
+        [[nodiscard]] Jump get_kind() const noexcept
+        { return m_kind; }
+
+        static bool classof( const Stmt* stmt ) noexcept
+        { return stmt->get_stmt_class() == StmtClass::jump_stmt; }
+
+    private:
+        Jump m_kind {};
+    };
 } // namespace taihu::ast
 
 export namespace taihu::support
@@ -332,10 +425,24 @@ export namespace taihu::support
     template <>
     struct EnumNames< ast::BinaryOp >
     {
-        static constexpr std::array names { "*",  "/",  "%",  "+",  "-", "<<", ">>", "<",  ">",
-                                            "<=", ">=", "==", "!=", "&", "^",  "|",  "&&", "||" };
+        static constexpr std::array names {
+            "*", "/", "%", "+", "-", "<<", ">>", "<", ">", "<=", ">=", "==", "!=", "&", "^", "|", "&&", "||", "," };
+    };
+
+    template <>
+    struct EnumNames< ast::Loop >
+    {
+        static constexpr std::array names { "WhileStmt", "DoStmt", "ForStmt" };
+    };
+
+    template <>
+    struct EnumNames< ast::Jump >
+    {
+        static constexpr std::array names { "BreakStmt", "ContinueStmt" };
     };
 
     static_assert( EnumNames< ast::UnaryOp >::names.size() == static_cast< std::size_t >( ast::UnaryOp::count ) );
     static_assert( EnumNames< ast::BinaryOp >::names.size() == static_cast< std::size_t >( ast::BinaryOp::count ) );
+    static_assert( EnumNames< ast::Loop >::names.size() == static_cast< std::size_t >( ast::Loop::count ) );
+    static_assert( EnumNames< ast::Jump >::names.size() == static_cast< std::size_t >( ast::Jump::count ) );
 } // namespace taihu::support

@@ -25,6 +25,7 @@ export namespace taihu::parse
         lex::Token                 m_token {};
         Keyword                    m_keyword {};
         support::SourceRange       m_previous {};
+        std::size_t                m_loops {};
 
         void               advance();
         [[nodiscard]] bool at_name() const;
@@ -38,8 +39,17 @@ export namespace taihu::parse
         bool                               block( std::vector< const ast::Stmt* >& body );
         bool                               declaration( std::vector< const ast::Stmt* >& body );
         std::optional< ast::QualType >     type();
+        const ast::CompoundStmt*           compound( support::SourceLocation begin, std::span< const ast::Stmt* const > body );
         const ast::Stmt*                   statement();
+        const ast::Stmt*                   if_statement();
+        const ast::Stmt*                   while_loop();
+        const ast::Stmt*                   do_loop();
+        const ast::Stmt*                   for_loop();
+        const ast::Stmt*                   loop_body();
+        const ast::Stmt*                   jump( ast::Jump kind );
+        const ast::Expr*                   condition();
         const ast::Expr*                   expression();
+        const ast::Expr*                   assignment();
         const ast::Expr*                   conditional();
         const ast::Expr*                   binary( int min );
         const ast::Expr*                   unary();
@@ -240,7 +250,7 @@ export namespace taihu::parse
             const ast::Expr* init {};
             if ( accept( lex::TokenKind::equal ) )
             {
-                init = expression();
+                init = assignment();
                 if ( !init ) return false;
                 init = m_sema.convert( init, declared->get_unqualified_type() );
             }
@@ -320,20 +330,34 @@ export namespace taihu::parse
         return is_const ? named.with_const() : named;
     }
 
+    const ast::CompoundStmt* Parser::compound( const support::SourceLocation begin, const std::span< const ast::Stmt* const > body )
+    {
+        const auto stored = m_ctx.allocate_array< const ast::Stmt* >( body.size() );
+        std::ranges::copy( body, stored.begin() );
+        return m_ctx.create< ast::CompoundStmt >( support::SourceRange { begin, m_previous.end }, stored );
+    }
+
     const ast::Stmt* Parser::statement()
     {
         const auto begin = m_token.location;
+
+        switch ( m_keyword )
+        {
+            case Keyword::if_: return if_statement();
+            case Keyword::while_: return while_loop();
+            case Keyword::do_: return do_loop();
+            case Keyword::for_: return for_loop();
+            case Keyword::break_: return jump( ast::Jump::break_jump );
+            case Keyword::continue_: return jump( ast::Jump::continue_jump );
+            default: break;
+        }
 
         if ( accept( lex::TokenKind::semi ) ) return m_ctx.create< ast::NullStmt >( m_previous );
 
         if ( accept( lex::TokenKind::l_brace ) )
         {
             std::vector< const ast::Stmt* > body;
-            if ( !block( body ) ) return nullptr;
-
-            const auto stored = m_ctx.allocate_array< const ast::Stmt* >( body.size() );
-            std::ranges::copy( body, stored.begin() );
-            return m_ctx.create< ast::CompoundStmt >( support::SourceRange { begin, m_previous.end }, stored );
+            return block( body ) ? compound( begin, body ) : nullptr;
         }
 
         const bool returns = m_keyword == Keyword::return_;
@@ -346,7 +370,139 @@ export namespace taihu::parse
         return m_ctx.create< ast::ReturnStmt >( support::SourceRange { begin, m_previous.end }, m_sema.convert( value, m_ctx.int_ty ) );
     }
 
+    const ast::Stmt* Parser::if_statement()
+    {
+        const auto begin = m_token.location;
+        advance();
+
+        const auto* test = condition();
+        if ( !test ) return nullptr;
+
+        const auto* yes = statement();
+        if ( !yes ) return nullptr;
+
+        const ast::Stmt* no {};
+        if ( m_keyword == Keyword::else_ )
+        {
+            advance();
+            no = statement();
+            if ( !no ) return nullptr;
+        }
+        return m_ctx.create< ast::IfStmt >( support::SourceRange { begin, m_previous.end }, test, yes, no );
+    }
+
+    const ast::Stmt* Parser::while_loop()
+    {
+        const auto begin = m_token.location;
+        advance();
+
+        const auto* test = condition();
+        if ( !test ) return nullptr;
+
+        const auto* body = loop_body();
+        if ( !body ) return nullptr;
+
+        const support::SourceRange range { begin, m_previous.end };
+        return m_ctx.create< ast::LoopStmt >( range, ast::Loop::while_loop, ast::LoopParts { .condition = test, .body = body } );
+    }
+
+    const ast::Stmt* Parser::do_loop()
+    {
+        const auto begin = m_token.location;
+        advance();
+
+        const auto* body = loop_body();
+        if ( !body || !expect( Keyword::while_ ) ) return nullptr;
+
+        const auto* test = condition();
+        if ( !test || !expect( lex::TokenKind::semi, ";" ) ) return nullptr;
+
+        const support::SourceRange range { begin, m_previous.end };
+        return m_ctx.create< ast::LoopStmt >( range, ast::Loop::do_loop, ast::LoopParts { .condition = test, .body = body } );
+    }
+
+    const ast::Stmt* Parser::for_loop()
+    {
+        const auto begin = m_token.location;
+        advance();
+        if ( !expect( lex::TokenKind::l_paren, "(" ) ) return nullptr;
+
+        m_sema.enter_scope();
+        ast::LoopParts parts;
+
+        if ( at_type() )
+        {
+            const auto                      first = m_token.location;
+            std::vector< const ast::Stmt* > declared;
+            if ( !declaration( declared ) ) return nullptr;
+            parts.init = compound( first, declared );
+        }
+        else if ( !accept( lex::TokenKind::semi ) )
+        {
+            parts.init = expression();
+            if ( !parts.init || !expect( lex::TokenKind::semi, ";" ) ) return nullptr;
+        }
+
+        if ( !accept( lex::TokenKind::semi ) )
+        {
+            parts.condition = expression();
+            if ( !parts.condition || !expect( lex::TokenKind::semi, ";" ) ) return nullptr;
+        }
+
+        if ( !accept( lex::TokenKind::r_paren ) )
+        {
+            parts.step = expression();
+            if ( !parts.step || !expect( lex::TokenKind::r_paren, ")" ) ) return nullptr;
+        }
+
+        parts.body = loop_body();
+        if ( !parts.body ) return nullptr;
+
+        m_sema.leave_scope();
+        return m_ctx.create< ast::LoopStmt >( support::SourceRange { begin, m_previous.end }, ast::Loop::for_loop, parts );
+    }
+
+    const ast::Stmt* Parser::loop_body()
+    {
+        ++m_loops;
+        const auto* body = statement();
+        --m_loops;
+        return body;
+    }
+
+    const ast::Stmt* Parser::jump( const ast::Jump kind )
+    {
+        const auto word = m_token;
+        advance();
+
+        if ( m_loops == 0 )
+        {
+            m_diags.report( support::DiagnosticId::outside_loop, word.symbol->text ).primary( word.range() );
+            return nullptr;
+        }
+        return expect( lex::TokenKind::semi, ";" ) ? m_ctx.create< ast::JumpStmt >( word.range(), kind ) : nullptr;
+    }
+
+    const ast::Expr* Parser::condition()
+    {
+        if ( !expect( lex::TokenKind::l_paren, "(" ) ) return nullptr;
+
+        const auto* test = expression();
+        return test && expect( lex::TokenKind::r_paren, ")" ) ? test : nullptr;
+    }
+
     const ast::Expr* Parser::expression()
+    {
+        const auto* value = assignment();
+        while ( value && accept( lex::TokenKind::comma ) )
+        {
+            const auto* next = assignment();
+            value            = next ? m_sema.binary( ast::BinaryOp::comma, value, next ) : nullptr;
+        }
+        return value;
+    }
+
+    const ast::Expr* Parser::assignment()
     {
         const auto* target = conditional();
         if ( !target ) return nullptr;
@@ -356,12 +512,14 @@ export namespace taihu::parse
         if ( !op && kind != lex::TokenKind::equal ) return target;
         advance();
 
-        const auto* value = expression();
+        const auto* value = assignment();
         if ( !value ) return nullptr;
 
         const support::SourceRange range { target->get_source_range().begin, value->get_source_range().end };
         return m_sema.assign( range, target, op ? m_sema.binary( *op, target, value ) : value );
     }
+
+
 
     const ast::Expr* Parser::conditional()
     {
