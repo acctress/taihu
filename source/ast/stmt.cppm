@@ -26,6 +26,9 @@ export namespace taihu::ast
             decl_stmt,
             compound_stmt,
             null_stmt,
+            if_stmt,
+            loop_stmt,
+            jump_stmt,
             count
         };
 

@@ -20,6 +20,13 @@ export namespace taihu::parse
         true_,
         false_,
         return_,
+        if_,
+        else_,
+        while_,
+        do_,
+        for_,
+        break_,
+        continue_,
         count
     };
 } // namespace taihu::parse
@@ -30,7 +37,8 @@ export namespace taihu::support
     struct EnumNames< parse::Keyword >
     {
         static constexpr std::array names { "",     "const",  "bool",     "_Bool", "char", "short", "int",
-                                            "long", "signed", "unsigned", "void",  "true", "false", "return" };
+                                            "long", "signed", "unsigned", "void",  "true", "false", "return",
+                                            "if",   "else",   "while",    "do",    "for",  "break", "continue" };
     };
 
     static_assert( EnumNames< parse::Keyword >::names.size() == static_cast< std::size_t >( parse::Keyword::count ) );

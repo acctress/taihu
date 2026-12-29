@@ -177,6 +177,7 @@ export namespace taihu::sema
         using enum ast::BinaryOp;
 
         const support::SourceRange range { lhs->get_source_range().begin, rhs->get_source_range().end };
+        if ( op == comma ) return m_ctx.create< ast::BinaryOperator >( range, op, lhs, rhs, rhs->get_type() );
         if ( op == logical_and || op == logical_or ) return m_ctx.create< ast::BinaryOperator >( range, op, lhs, rhs, m_ctx.int_ty );
 
         if ( op == shl || op == shr )

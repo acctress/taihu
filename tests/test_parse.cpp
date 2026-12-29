@@ -130,6 +130,47 @@ TEST_CASE( "a mistake with a variable is reported once", "[parse]" )
     }
 }
 
+TEST_CASE( "an else belongs to the nearest if", "[parse]" )
+{
+    const Parsed parsed { "int main(void) { if (1) if (2) ; else ; }" };
+    REQUIRE( parsed.diags.all().empty() );
+
+    const auto* outer = taihu::ast::cast< taihu::ast::IfStmt >( parsed.functions[ 0 ].body[ 0 ] );
+    const auto* inner = taihu::ast::cast< taihu::ast::IfStmt >( outer->get_yes() );
+    CHECK_FALSE( outer->get_no() );
+    CHECK( inner->get_no() );
+}
+
+TEST_CASE( "a mistake in a loop or an if is reported once", "[parse]" )
+{
+    using Case = std::pair< std::string_view, DiagnosticId >;
+    for ( const auto& [ text, id ] : {
+              Case {                                 "break;",          DiagnosticId::outside_loop},
+               Case {                              "continue;",          DiagnosticId::outside_loop},
+              Case {                     "while (1) ; break;",          DiagnosticId::outside_loop},
+               Case {                          "if (1) break;",          DiagnosticId::outside_loop},
+              Case {"for (int i = 0; i < 3; i++) ; return i;", DiagnosticId::undeclared_identifier},
+              Case {             "for (int i = 0, i = 1;;) ;",      DiagnosticId::already_declared},
+              Case {                         "if 1 return 2;",        DiagnosticId::expected_token},
+               Case {                     "while (1 return 2;",        DiagnosticId::expected_token},
+              Case {                         "do ; return 1;",        DiagnosticId::expected_token},
+               Case {               "do ; while (0) return 1;",        DiagnosticId::expected_token},
+              Case {                           "for (1; 2) ;",        DiagnosticId::expected_token},
+               Case {              "while (1) break return 1;",        DiagnosticId::expected_token},
+              Case {                                 "else ;",   DiagnosticId::expected_expression},
+               Case {                          "if (1) int x;",   DiagnosticId::expected_expression},
+              Case {                                "if () ;",   DiagnosticId::expected_expression},
+               Case {                          "int x = 1, 2;",         DiagnosticId::expected_name},
+              Case {                            "return 1, ;",   DiagnosticId::expected_expression}
+    } )
+    {
+        CAPTURE( text );
+        const Parsed parsed { std::format( "int main(void) {{ {} }}", text ) };
+        CHECK( parsed.reported( id ) == 1 );
+        CHECK( parsed.diags.all().size() == 1 );
+    }
+}
+
 TEST_CASE( "a syntax error is reported once", "[parse]" )
 {
     using Case = std::pair< std::string_view, DiagnosticId >;
