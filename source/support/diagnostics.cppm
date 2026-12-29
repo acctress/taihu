@@ -70,8 +70,13 @@ export namespace taihu::support
         invalid_subscript,
         incompatible_conditional,
         expected_name,
+        already_declared,
+        not_assignable,
+        assign_to_const,
+        invalid_type,
         codegen_failed,
         link_failed,
+        no_linker,
         count
     };
 
@@ -128,8 +133,13 @@ export namespace taihu::support
             "invalid_subscript",
             "incompatible_conditional",
             "expected_name",
+            "already_declared",
+            "not_assignable",
+            "assign_to_const",
+            "invalid_type",
             "codegen_failed",
             "link_failed",
+            "no_linker",
         };
     };
 
@@ -243,8 +253,13 @@ export namespace taihu::support
          { DiagnosticId::invalid_subscript, Severity::error, "E0310", "", "`[]` needs a pointer and an integer (`{}` and `{}`)" },
          { DiagnosticId::incompatible_conditional, Severity::error, "E0311", "", "incompatible operand types in `?:` (`{}` and `{}`)" },
          { DiagnosticId::expected_name, Severity::error, "E0312", "", "expected a name" },
+         { DiagnosticId::already_declared, Severity::error, "E0313", "", "`{}` is already declared in this scope" },
+         { DiagnosticId::not_assignable, Severity::error, "E0314", "", "only a variable can be assigned to" },
+         { DiagnosticId::assign_to_const, Severity::error, "E0315", "", "cannot assign to `{}` because it is `const`" },
+         { DiagnosticId::invalid_type, Severity::error, "E0316", "", "these words do not name a type" },
          { DiagnosticId::codegen_failed, Severity::error, "E0400", "", "{}" },
          { DiagnosticId::link_failed, Severity::error, "E0401", "", "linking `{}` failed" },
+         { DiagnosticId::no_linker, Severity::error, "E0402", "", "no linker found, looked for `lld-link`, `clang` and `gcc`" },
          }
     };
 

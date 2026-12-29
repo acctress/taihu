@@ -60,6 +60,76 @@ TEST_CASE( "expressions get the types C23 6.4.4.2, 6.3.1.1 and 6.3.1.8 give them
     }
 }
 
+TEST_CASE( "C23 6.7.3 type specifiers work in any order", "[parse][types]" )
+{
+    using Case = std::pair< std::string_view, std::string_view >;
+    for ( const auto& [ text, type ] : {
+              Case {                  "bool",               "bool"},
+               Case {                 "_Bool",               "bool"},
+               Case {                  "char",               "char"},
+               Case {           "signed char",        "signed char"},
+              Case {         "char unsigned",      "unsigned char"},
+               Case {             "short int",              "short"},
+               Case {    "int short unsigned",     "unsigned short"},
+              Case {                "signed",                "int"},
+               Case {              "unsigned",       "unsigned int"},
+               Case {       "long int signed",               "long"},
+              Case {         "long unsigned",      "unsigned long"},
+               Case {         "long int long",          "long long"},
+              Case {"int long unsigned long", "unsigned long long"},
+               Case {             "int const",          "const int"}
+    } )
+    {
+        CAPTURE( text );
+        const Parsed parsed { std::format( "int main(void) {{ {} x; }}", text ) };
+        REQUIRE( parsed.diags.all().empty() );
+        REQUIRE( parsed.functions[ 0 ].locals.size() == 1 );
+        CHECK( parsed.functions[ 0 ].locals[ 0 ]->type.as_string() == type );
+    }
+}
+
+TEST_CASE( "a missing semicolon points after the previous token", "[parse]" )
+{
+    const Parsed parsed { "int main(void)\n{\n    return 1\n}" };
+    REQUIRE( parsed.diags.all().size() == 1 );
+
+    const auto& label = parsed.diags.all()[ 0 ].labels[ 0 ];
+    CHECK( label.primary );
+    CHECK( parsed.sources.line_column( label.range.begin ).line == 3 );
+}
+
+TEST_CASE( "a mistake with a variable is reported once", "[parse]" )
+{
+    using Case = std::pair< std::string_view, DiagnosticId >;
+    for ( const auto& [ text, id ] : {
+              Case {              "return x;", DiagnosticId::undeclared_identifier},
+              Case {   "{ int x; } return x;", DiagnosticId::undeclared_identifier},
+              Case {          "int x; int x;",      DiagnosticId::already_declared},
+               Case {"const int x = 1; x = 2;",       DiagnosticId::assign_to_const},
+              Case {  "const int x = 1; x++;",       DiagnosticId::assign_to_const},
+               Case {                 "1 = 2;",        DiagnosticId::not_assignable},
+              Case {      "int x; x + 1 = 2;",        DiagnosticId::not_assignable},
+               Case {    "int x; (int) x = 2;",        DiagnosticId::not_assignable},
+              Case {         "int x; x++ ++;",        DiagnosticId::not_assignable},
+               Case {  "int x; 1 ? x : x = 2;",        DiagnosticId::not_assignable},
+              Case {          "short long x;",          DiagnosticId::invalid_type},
+               Case {      "long long long x;",          DiagnosticId::invalid_type},
+              Case {           "const x = 1;",          DiagnosticId::invalid_type},
+               Case {                 "int 1;",         DiagnosticId::expected_name},
+              Case {            "int return;",         DiagnosticId::expected_name},
+               Case {              "int x = ;",   DiagnosticId::expected_expression},
+              Case {           "int x int y;",        DiagnosticId::expected_token},
+               Case {            "{ return 1;",        DiagnosticId::expected_token},
+              Case {           "return 'ab';",   DiagnosticId::unsupported_literal}
+    } )
+    {
+        CAPTURE( text );
+        const Parsed parsed { std::format( "int main(void) {{ {} }}", text ) };
+        CHECK( parsed.reported( id ) == 1 );
+        CHECK( parsed.diags.all().size() == 1 );
+    }
+}
+
 TEST_CASE( "a syntax error is reported once", "[parse]" )
 {
     using Case = std::pair< std::string_view, DiagnosticId >;

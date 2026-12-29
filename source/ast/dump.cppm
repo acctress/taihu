@@ -27,7 +27,7 @@ namespace taihu::ast
         {
             m_painter.paint_into( m_out, "FunctionDecl", kind_style );
             std::format_to( std::back_inserter( m_out ), " {}\n", function.name->text );
-            for ( std::size_t i {}; i < function.body.size(); ++i ) stmt( function.body[ i ], "", i + 1 == function.body.size() );
+            block( function.body, "" );
         }
 
         [[nodiscard]] std::string finish()
@@ -38,13 +38,22 @@ namespace taihu::ast
         const support::Painter&       m_painter;
         std::string                   m_out;
 
+        void block( const std::span< const Stmt* const > body, const std::string& indent )
+        {
+            for ( std::size_t i {}; i < body.size(); ++i ) stmt( body[ i ], indent, i + 1 == body.size() );
+        }
+
         void stmt( const Stmt* stmt, const std::string& indent, const bool last )
         {
             m_out            += indent + ( last ? "`-" : "|-" );
             const auto below  = indent + ( last ? "  " : "| " );
 
             if ( const auto* literal = dyn_cast< IntegerLiteral >( stmt ) )
-                typed( "IntegerLiteral", literal, std::format( " {}", literal->get_value() ) );
+                typed( "IntegerLiteral", literal,
+                       literal->get_type()->is_signed_int_type() ? std::format( " {}", static_cast< std::int64_t >( literal->get_value() ) )
+                                                                 : std::format( " {}", literal->get_value() ) );
+            else if ( const auto* ref = dyn_cast< DeclRefExpr >( stmt ) )
+                typed( "DeclRefExpr", ref, std::format( " {}", ref->get_decl()->name->text ) );
             else if ( const auto* unary = dyn_cast< UnaryOperator >( stmt ) )
             {
                 typed( "UnaryOperator", unary, std::format( " '{}'", unary->get_op() ) );
@@ -63,10 +72,35 @@ namespace taihu::ast
                 this->stmt( conditional->get_yes(), below, false );
                 this->stmt( conditional->get_no(), below, true );
             }
-            else if ( const auto* implicit = dyn_cast< ImplicitCastExpr >( stmt ) )
+            else if ( const auto* cast = dyn_cast< CastExpr >( stmt ) )
             {
-                typed( "ImplicitCastExpr", implicit );
-                this->stmt( implicit->get_operand(), below, true );
+                typed( isa< ImplicitCastExpr >( cast ) ? "ImplicitCastExpr" : "ExplicitCastExpr", cast );
+                this->stmt( cast->get_operand(), below, true );
+            }
+            else if ( const auto* assign = dyn_cast< AssignExpr >( stmt ) )
+            {
+                typed( "AssignExpr", assign, assign->gives_old_value() ? " old value" : "" );
+                this->stmt( assign->get_target(), below, false );
+                this->stmt( assign->get_value(), below, true );
+            }
+            else if ( const auto* decl = dyn_cast< DeclStmt >( stmt ) )
+            {
+                head( "DeclStmt", stmt );
+                m_out += ' ';
+                m_painter.paint_into( m_out, std::format( "'{}'", decl->get_decl()->type.as_string() ), type_style );
+                std::format_to( std::back_inserter( m_out ), " {}\n", decl->get_decl()->name->text );
+                if ( decl->get_init() ) this->stmt( decl->get_init(), below, true );
+            }
+            else if ( const auto* compound = dyn_cast< CompoundStmt >( stmt ) )
+            {
+                head( "CompoundStmt", stmt );
+                m_out += '\n';
+                block( compound->get_body(), below );
+            }
+            else if ( isa< NullStmt >( stmt ) )
+            {
+                head( "NullStmt", stmt );
+                m_out += '\n';
             }
             else if ( const auto* ret = dyn_cast< ReturnStmt >( stmt ) )
             {

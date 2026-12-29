@@ -118,8 +118,15 @@ if (TAIHU_TESTS)
     taihu_cli_test(dump_ir_O0 "imul.*brif" --dump-ir "${TAIHU_ARITHMETIC_C}")
     taihu_cli_test(dump_ir_O1 "block0:${TAIHU_NL}    jump .*[(]42[)]" -O1 --dump-ir "${TAIHU_ARITHMETIC_C}")
     taihu_cli_test(opt_unknown "expected one of 0, 1" -O2 "${TAIHU_ARITHMETIC_C}")
-    taihu_cli_test(verbose "^clang .*Build Summary: 4/4 steps succeeded${TAIHU_NL}link verbose.exe success [0-9.]+[mu]?s${TAIHU_NL}[+]- compile [^\n]*returns.c success .*   [+]- parse success .*   [+]- codegen success "
+    taihu_cli_test(verbose "^linking with [a-z-]+${TAIHU_NL}[^\n]*[.]exe[^\n]*verbose.exe.*Build Summary: 4/4 steps succeeded${TAIHU_NL}link verbose.exe success [0-9.]+[mu]?s${TAIHU_NL}[+]- compile [^\n]*returns.c success .*   [+]- parse success .*   [+]- codegen success "
             --verbose "${TAIHU_RETURNS_C}" -o verbose.exe)
+    taihu_cli_test(no_linker "E0402" "${TAIHU_RETURNS_C}" -o no_linker.exe)
+    set_tests_properties(cli.no_linker PROPERTIES ENVIRONMENT "PATH=")
+    taihu_cli_test(run_without_linker "^Build Summary: 4/4 steps succeeded${TAIHU_NL}load program success " run --verbose "${TAIHU_RETURNS_C}")
+    set_tests_properties(cli.run_without_linker PROPERTIES ENVIRONMENT "PATH=")
+    taihu_cli_test(run_help "Usage: taihu run \\[options\\] <files>\\.\\.\\." run --help)
+    taihu_cli_test(run_no_main "the program has no `main` function" run "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/no_main.c")
+    taihu_cli_test(run_defined_twice "cannot define `first`" run "${TAIHU_RETURNS_C}" "${TAIHU_RETURNS_C}")
     taihu_cli_test(verbose_failure "E0300.*Build Summary: 0/3 steps succeeded. 1 failed${TAIHU_NL}link broken.exe transitive failure${TAIHU_NL}[+]- compile [^\n]*broken.c transitive failure${TAIHU_NL}   [+]- parse failure "
             --verbose "${TAIHU_BROKEN_C}" -o broken.exe)
     taihu_cli_test(compile_only "^Build Summary: 3/3 steps succeeded${TAIHU_NL}compile [^\n]*returns.c success " --verbose -c "${TAIHU_RETURNS_C}" -o compile_only.obj)

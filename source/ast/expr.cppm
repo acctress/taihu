@@ -3,6 +3,7 @@ import std;
 import taihu.support;
 import :stmt;
 import :type;
+import :decl;
 
 export namespace taihu::ast
 {
@@ -157,23 +158,95 @@ export namespace taihu::ast
         const Expr* m_no {};
     };
 
-    class ImplicitCastExpr : public Expr
+    class CastExpr : public Expr
     {
     public:
-        ImplicitCastExpr( const Expr* operand, const QualType type ) noexcept :
-            Expr { StmtClass::implicit_cast_expr, operand->get_source_range(), type },
-            m_operand { operand }
-        {
-        }
-
         [[nodiscard]] const Expr* get_operand() const noexcept
         { return m_operand; }
 
         static bool classof( const Stmt* stmt ) noexcept
-        { return stmt->get_stmt_class() == StmtClass::implicit_cast_expr; }
+        { return stmt->get_stmt_class() == StmtClass::explicit_cast_expr || stmt->get_stmt_class() == StmtClass::implicit_cast_expr; }
+
+    protected:
+        CastExpr( const StmtClass clazz, const support::SourceRange range, const Expr* operand, const QualType type ) noexcept :
+            Expr { clazz, range, type },
+            m_operand { operand }
+        {
+        }
 
     private:
         const Expr* m_operand { nullptr };
+    };
+
+    class ImplicitCastExpr : public CastExpr
+    {
+    public:
+        ImplicitCastExpr( const Expr* operand, const QualType type ) noexcept :
+            CastExpr { StmtClass::implicit_cast_expr, operand->get_source_range(), operand, type }
+        {
+        }
+
+        static bool classof( const Stmt* stmt ) noexcept
+        { return stmt->get_stmt_class() == StmtClass::implicit_cast_expr; }
+    };
+
+    class ExplicitCastExpr : public CastExpr
+    {
+    public:
+        ExplicitCastExpr( const support::SourceRange range, const Expr* operand, const QualType type ) noexcept :
+            CastExpr { StmtClass::explicit_cast_expr, range, operand, type }
+        {
+        }
+
+        static bool classof( const Stmt* stmt ) noexcept
+        { return stmt->get_stmt_class() == StmtClass::explicit_cast_expr; }
+    };
+
+    class DeclRefExpr : public Expr
+    {
+    public:
+        DeclRefExpr( const support::SourceRange range, const VarDecl* decl ) noexcept :
+            Expr { StmtClass::decl_ref_expr, range, decl->type.get_unqualified_type() },
+            m_decl { decl }
+        {
+        }
+
+        [[nodiscard]] const VarDecl* get_decl() const noexcept
+        { return m_decl; }
+
+        static bool classof( const Stmt* stmt ) noexcept
+        { return stmt->get_stmt_class() == StmtClass::decl_ref_expr; }
+
+    private:
+        const VarDecl* m_decl { nullptr };
+    };
+
+    class AssignExpr : public Expr
+    {
+    public:
+        AssignExpr( const support::SourceRange range, const DeclRefExpr* target, const Expr* value, const bool gives_old_val ) noexcept :
+            Expr { StmtClass::assign_expr, range, target->get_type() },
+            m_target { target },
+            m_value { value },
+            m_gives_old_val { gives_old_val }
+        {
+        }
+
+        [[nodiscard]] const DeclRefExpr* get_target() const noexcept
+        { return m_target; }
+
+        [[nodiscard]] const Expr* get_value() const noexcept
+        { return m_value; }
+
+        [[nodiscard]] bool gives_old_value() const noexcept
+        { return m_gives_old_val; }
+
+        static bool classof( const Stmt* stmt ) noexcept
+        { return stmt->get_stmt_class() == StmtClass::assign_expr; }
+    private:
+        const DeclRefExpr* m_target { nullptr };
+        const Expr*        m_value { nullptr };
+        bool               m_gives_old_val {};
     };
 
     class ReturnStmt : public Stmt
@@ -193,6 +266,58 @@ export namespace taihu::ast
 
     private:
         const Expr* m_value { nullptr };
+    };
+
+    class DeclStmt : public Stmt
+    {
+    public:
+        DeclStmt( const VarDecl* decl, const Expr* init ) noexcept :
+            Stmt { StmtClass::decl_stmt, decl->range },
+            m_decl { decl },
+            m_init { init }
+        {
+        }
+
+        [[nodiscard]] const VarDecl* get_decl() const noexcept
+        { return m_decl; }
+
+        [[nodiscard]] const Expr* get_init() const noexcept
+        { return m_init; }
+
+        static bool classof( const Stmt* stmt ) noexcept
+        { return stmt->get_stmt_class() == StmtClass::decl_stmt; }
+
+    private:
+        const VarDecl* m_decl { nullptr };
+        const Expr*    m_init { nullptr };
+    };
+
+    class CompoundStmt : public Stmt
+    {
+    public:
+        CompoundStmt( const support::SourceRange range, const std::span< const Stmt* const > body ) noexcept :
+            Stmt { StmtClass::compound_stmt, range },
+            m_body { body }
+        {
+        }
+
+        [[nodiscard]] std::span< const Stmt* const > get_body() const noexcept
+        { return m_body; }
+
+        static bool classof( const Stmt* stmt ) noexcept
+        { return stmt->get_stmt_class() == StmtClass::compound_stmt; }
+
+    private:
+        std::span< const Stmt* const > m_body;
+    };
+
+    class NullStmt : public Stmt
+    {
+    public:
+        explicit NullStmt( const support::SourceRange range ) noexcept : Stmt { StmtClass::null_stmt, range } { }
+
+        static bool classof( const Stmt* stmt ) noexcept
+        { return stmt->get_stmt_class() == StmtClass::null_stmt; }
     };
 } // namespace taihu::ast
 
